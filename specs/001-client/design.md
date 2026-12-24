@@ -1,0 +1,203 @@
+# 設計: VTube Studio クライアント
+
+- 版: 0.1
+- 状態: 合意済み(2026-12-25)
+- 対応する要件: 0.2
+
+## 使う側のコード
+
+```go
+c, err := vts.Dial(ctx, nil) // ws://localhost:8001
+if err != nil {
+	return err
+}
+defer c.Close()
+
+plugin := vts.Plugin{Name: "My Plugin", Developer: "My Name"}
+token, err := c.Login(ctx, plugin, saved)
+if token != saved {
+	save(token) // 保存先は利用者が決める
+}
+if err != nil {
+	return err
+}
+state, err := c.APIState(ctx)
+```
+
+`Login` は、失敗したときも「次に使うべきトークン」を返す。上の順番で書けば、新しいトークンを失わず、通信の失敗で保存済みのトークンを消すこともない。
+
+## 公開する名前
+
+### パッケージ `vts`
+
+| 名前 | 役割 | 要件 |
+|---|---|---|
+| `Dial(ctx, *Options) (*Client, error)` | 接続する。`nil` は初期設定 | R1 |
+| `Options{URL string}` | 接続先。空なら `ws://localhost:8001` | R1.1, R1.2 |
+| `(*Client) APIState(ctx) (APIState, error)` | 状態を確認する | R3 |
+| `APIState{Active bool, Version string, Authenticated bool}` | 確認の結果 | R3.1 |
+| `Plugin{Name, Developer string, Icon []byte}` | プラグインの名前とアイコン(PNGかJPGの中身) | R4.1, R4.2, R4.3 |
+| `(*Client) RequestToken(ctx, Plugin) (string, error)` | トークンを求める | R4.1 |
+| `(*Client) Authenticate(ctx, Plugin, token string) error` | 認証だけを行う | R4.4, R4.5, R4.6 |
+| `(*Client) Login(ctx, Plugin, saved string) (string, error)` | まとめて認証 | R4.7, R4.8, R4.9, R4.10 |
+| `(*Client) Close() error` | 閉じる。いつも `nil` を返す | R6.3, R6.4, R6.5 |
+| `(*Client) Done() <-chan struct{}` | 切断か終了で閉じるチャネル | R6.8 |
+| `(*Client) Err() error` | 切断か終了の原因。接続中は `nil` | R6.8 |
+
+### 失敗の種類
+
+| 名前 | 意味 | 要件 |
+|---|---|---|
+| `*APIError{ID int, Message string}` | VTube Studioが返したエラー | R5.1, R5.3 |
+| `ErrAPIDisabled`(1)、`ErrNotAuthenticated`(8)、`ErrPermissionRequired`(9)、`ErrTokenDenied`(50)、`ErrTokenPending`(51) | `errors.Is` で見分ける。`*APIError` の `Is` が番号と対応付ける | R5.2 |
+| `*AuthError{Reason string}` | `authenticated: false` | R4.5 |
+| `ErrUnexpectedResponse` | 応答の形が違う | R5.4 |
+| `ErrDisconnected` | 接続が切れた | R6.1, R6.2 |
+| `ErrClosed` | 利用者が閉じた | R6.3, R6.6 |
+| `context.Canceled`、`context.DeadlineExceeded` | 中断、期限切れ。`%w` で包む | R1.5, R2.5 |
+
+### パッケージ `vtstest`
+
+| 名前 | 役割 | 要件 |
+|---|---|---|
+| `NewServer() *Server` | 空いているポートで始める。`httptest` と同じ使い方 | R7.1 |
+| `Server.URL` | `Options.URL` に渡す接続先 | R7.1 |
+| `(*Server) Fail(messageType string, id int)` | その種類の要求に `APIError` を返す | R7.2, R7.4 |
+| `(*Server) Silence(messageType string)` | その種類の要求に応答しない | R7.2, R7.6 |
+| `(*Server) Reset(messageType string)` | 普通の応答に戻す | R7.2 |
+| `(*Server) Disconnect()` | 今ある接続を切る。新しい接続は受ける | R7.5 |
+| `(*Server) Close()` | 終わる | R7.1 |
+
+許可の結果は、初めは「許可」。拒否は `Fail("AuthenticationTokenRequest", 50)`、返事をしない場合は `Silence("AuthenticationTokenRequest")` で指定する(R7.2)。
+
+発行したトークンはサーバーごとに覚え、それ以外には `authenticated: false` を返す(R7.3)。`apiName`、`apiVersion`、知らない `messageType` の誤りには、3、4、7番を返す。名前の長さの検査や、名前とトークンの組の照合は、公式の動きが未確認なので作らない。
+
+`vtstest` は `vts` を使わず、JSONを直接書く。同じ誤りを両方に入れないためで、`vts` のテストからも循環なしで使える。
+
+## ファイル
+
+| ファイル | 中身 |
+|---|---|
+| `client.go` | `Options`、`Dial`、`Client`、終了の処理、3つのgoroutine |
+| `request.go` | 要求と応答の形、応答の対応付け |
+| `state.go` | `APIState` |
+| `auth.go` | `Plugin`、`RequestToken`、`Authenticate`、`Login` |
+| `errors.go` | 失敗の種類、トークンを伏せる処理 |
+| `vtstest/server.go` | 偽のサーバー |
+
+## 接続(R1)
+
+1. URLを読み、`ws` か `wss` でホストがあることを確かめる。違えば通信しない(R1.3)。失敗の文に、受け取ったURLをそのまま載せない(パスワードが入りうるため)
+2. `websocket.Dial` に利用者の `ctx` を渡す。再試行はしない(R1.4)
+3. 失敗したら、`ctx` が終わっていれば中断か期限切れとして返す(R1.5)。それ以外は、パスワードを伏せた接続先と原因を添える
+4. 原因が `net.OpError` の `dial` なら、起動、ポート、「Allow Plugin API access」を確かめるよう文に足す(R1.6)。「拒否」だけを見分ける方法はOSで違うため、つなぐ段階の失敗すべてに足す
+5. 成功したら受信の上限を10MiBにし(R2.8)、goroutineを始める
+
+IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ。自分では作らない。
+
+## goroutine(Q2、Q3)
+
+| 名前 | 始める所 | 仕事 | 終わる条件 |
+|---|---|---|---|
+| 読む係 | `Dial` | 応答を読み、待っている要求に渡す | 読み取りの失敗。必ず接続の終了処理を呼ぶ |
+| 書く係 | `Dial` | 要求を1つずつ書く | `Done` が閉じる、書き込みの失敗 |
+| ping係 | `Dial` | 20秒ごとにpingを送る(R6.7) | `Done` が閉じる、pingの失敗 |
+
+- 3つとも、接続の寿命を表す `context`(以下「寿命」)を使う。**利用者の `ctx` は渡さない。** `coder/websocket` は、読み書き中に `context` が中断されると接続全体を閉じるため(R2.5)
+- 応答の受け渡しには、要求ごとに容量1のチャネルを使う。待つ側がいなくなっても、読む係は止まらない
+
+## 1つの要求の流れ(R2)
+
+1. すでに `Done` が閉じているか `ctx` が終わっていれば、送らずに失敗を返す(R6.2, R6.6)
+2. `requestID` を決める。接続ごとの連番を10進の文字にする(R2.1)。待ち行列に登録する
+3. JSONを書く係に渡す。渡す前に `ctx` が終わるか `Done` が閉じれば、送らずに抜ける。渡した後に中断した要求は、VTube Studioに届くことがある
+4. 応答、`Done`、`ctx` のどれかを待つ。同時に起きたら、応答、`Done`、`ctx` の順に優先する
+5. どの抜け方でも、待ち行列から消す。遅れて届いた応答は捨てられる(R2.4)
+
+期限のない `ctx` では、応答か切断まで待つ(R2.6)。このことと、許可の画面には人が答えることを、`RequestToken` と `Login` の説明に書く。
+
+### 受け取ったメッセージ
+
+| 受け取ったもの | 動き | 要件 |
+|---|---|---|
+| JSONとして読めない | 切断として終了 | R2.7 |
+| 10MiBを超えた | 切断として終了 | R2.8 |
+| 待っていない `requestID`、`requestID` がない | 捨てる | R2.4 |
+| `messageType` が `APIError` で `errorID` がある | `*APIError` を返す | R5.1, R5.3 |
+| `messageType` が、要求名の `Request` を `Response` に変えたもの | `data` を読んで返す | R2.2 |
+| それ以外 | `ErrUnexpectedResponse` | R5.4 |
+
+`data` は、必要な項目をポインタで受け、`nil` なら `ErrUnexpectedResponse` にする(R5.4)。必要な項目は次のとおり。知らない項目は無視する(R2.3)。
+
+- 状態: `active`、`vTubeStudioVersion`、`currentSessionAuthenticated`
+- トークン: `authenticationToken`(空の文字も「ない」とみなす)
+- 認証: `authenticated`。`reason` はなくてもよい
+- エラー: `errorID`。`message` はなくてもよい
+
+## まとめて認証(R4)
+
+| 起きたこと | 返すトークン | 返す失敗 | 要件 |
+|---|---|---|---|
+| 保存済みのトークンで成功 | 保存済みのもの | なし | R4.7 |
+| 保存済みのトークンで `AuthError` 以外の失敗 | 保存済みのもの | その失敗 | R4.9 |
+| `saved` が空か `AuthError`。その後、新しいトークンを受け取れない | `saved` のまま | その失敗 | R4.8 |
+| 新しいトークンで成功 | 新しいもの | なし | R4.8 |
+| 新しいトークンで失敗 | 新しいもの | その失敗。もう一度は求めない | R4.8, R4.10 |
+
+## 終了(R6)
+
+終了の原因は、最初の1つだけを記録する。切れた後に `Close` しても `Err` は `ErrDisconnected` のままで、その後の要求も同じ失敗を返す。
+
+**利用者が閉じたとき:**
+
+1. 原因を `ErrClosed` にして `Done` を閉じる。待っている要求は、ここですぐに終わる(R6.3)
+2. WebSocketの終了手順を行う。3秒たっても終わらなければ寿命を終わらせ、打ち切る(R6.4)
+3. 3つのgoroutineが終わるのを待って戻る(Q3)。同時に呼ばれた2つ目の `Close` も、終わるまで待って `nil` を返す(R6.5)
+
+**切れたとき:** 気づいた係が、原因を `ErrDisconnected` にして `Done` を閉じ、寿命を終わらせ、終了手順なしで接続を閉じる(R6.1)。利用者が `Close` を呼ばなくても、3つの係は終わる(Q3)。
+
+| 切断の時期 | 要求への結果 |
+|---|---|
+| 要求の前 | 送らずに `ErrDisconnected`(R6.2) |
+| 書いている間 | 書く係が失敗に気づき、`ErrDisconnected`(R6.1) |
+| 応答を待つ間 | 読む係が気づき、`ErrDisconnected`(R6.1) |
+| 相手が黙って消えた | ping係が、最長で約40秒後に気づく(R6.7) |
+
+pingそのものを5秒以内に書けないときも、切断になる。`coder/websocket` が固定で持つ上限で、変えられない。
+
+通信ライブラリの失敗は、文だけを `ErrDisconnected` に添え、型は包まない。利用者のコードが `coder/websocket` に依存するのを防ぐため。
+
+## トークンを守る(Q1)
+
+- `Authenticate` に渡されたものと `RequestToken` で受け取ったトークンを、接続ごとに覚える。`APIError`、`AuthError`、切断の原因、応答の種類の文では、同じ文字を `[token]` に置き換える。空の文字は覚えない
+- 覚えたトークンは、関数の中に閉じ込める。構造体に置くと、`%s` で表示したとき、ポインタの先でも出てしまうことを試作で確かめた
+- `ErrUnexpectedResponse` には、応答の中身を載せない
+- ライブラリはログを書かない
+
+## 依存(Q4)
+
+`vts` と `vtstest` が使う外部ライブラリは `github.com/coder/websocket` v1.8.17 だけ。
+
+## 試作で確かめたこと
+
+`coder/websocket` v1.8.17、Go 1.27.5、`-race`(2026-12-25)。
+
+| 確かめたこと | 結果 |
+|---|---|
+| 接続の後で、接続用の `ctx` を中断する | 1時間後も使えた |
+| 返事をしない相手との終了を3秒で打ち切る | 3秒で戻った |
+| pongを返さない相手 | 40秒で気づいた |
+| 受信の上限 | 10,485,760バイトは読め、1バイト超えると失敗した |
+| 関数に閉じ込めたトークンの表示 | `%v`、`%+v`、`%#v`、`%s`、`%d`、`%q`、`%x`、`slog`、JSONのどれにも出ない |
+
+## 選ばなかった案
+
+| 案 | 理由 |
+|---|---|
+| `Dial(ctx, url)` のように、文字で接続先を受け取る | 段階4の再接続などで設定が増えると、利用者のコードが壊れる |
+| 要求を、利用者のgoroutineから直接書く | 書き込みが詰まったとき、中断してもすぐに戻れない |
+| `Login` が失敗のとき空の文字を返す | 失敗を確かめる前に保存すると、使えるトークンを消してしまう |
+| 新しいトークンを関数の引数で知らせる | 戻り値で足りる |
+| 切断をコールバックで知らせる | どのgoroutineで動くかを利用者が考える必要がある。チャネルなら `select` で待てる |
+| 通信の部分を `interface` にする | 実装が1つしかない |
+| `vtstest` に許可の結果専用の関数を作る | `Fail` と `Silence` で表せる |

@@ -19,7 +19,16 @@
 - `requestID` は省略できる。ASCIIで1〜64文字。応答に同じ値が入る
 - 応答には `timestamp`(ミリ秒)と `data` が入る
 - 版を上げずに項目が増えることがある。**知らない項目で失敗してはいけない**
+- 成功の応答の `messageType` は、要求の名前の `Request` を `Response` に変えたもの(README にある命令で確認)
 - 失敗は `messageType` が `APIError` で、`data` に `errorID` と `message` が入る。番号の一覧は確認元の `Files/ErrorID.cs`
+- 共通の番号: 0 内部エラー、1 APIが無効、2 JSONの誤り、3 `apiName` の誤り、4 `apiVersion` の誤り、5 `requestID` の誤り、6 種類がない、7 知らない種類、8 未認証、9 許可不足
+- **未確認(公式に記載なし):** 応答の順番、メッセージの大きさの上限、要求全体の回数制限
+
+## 状態の確認
+
+- `APIStateRequest`(`data` なし)の応答は `active`、`vTubeStudioVersion`、`currentSessionAuthenticated`
+- 公式は、つないだ後に最初に試す要求として紹介している
+- **未確認(公式に記載なし):** 認証前に使えるという明言、`active` の正確な意味
 
 ## 認証
 
@@ -29,6 +38,9 @@
 - トークンは最大64文字のASCII。保存して使い回せる
 - 接続のたびに `AuthenticationRequest` を送る。名前は、トークンをもらったときと同じにする
 - トークンが無効なら、エラーではなく `authenticated: false` が返る
+- 名前、開発者名、アイコンの誤りは52、53、54番。認証の要求でトークン、名前、開発者名がないと100、101、102番
+- `AuthenticationResponse` には `authenticated` と `reason`(理由の文)が入る
+- **未確認(公式に記載なし):** 許可の画面の時間切れ、許可待ちの要求を中断した後の動き、名前の文字数の数え方
 - 認証が必要な要求を先に送ると8番、許可が足りないと9番
 
 ## パラメータの送信
@@ -42,3 +54,14 @@
 - `EventSubscriptionRequest` で種類ごとに登録と解除をする
 - 同じ種類を2回登録すると、新しい設定で上書きされる
 - 切断すると、登録はすべて消える。再接続したら登録し直す必要がある
+
+## 他のSDKから分かったこと
+
+公式の記載はなく、**このプロジェクトの実機では未確認**。確認日: 2026-12-24。
+
+- トークンの要求には、利用者が許可の画面に答えた後で応答が届く([VTubeStudioJS #19](https://github.com/Hawkbat/VTubeStudioJS/issues/19) の通信記録)
+- 別のPCからつなぐと、最初の応答に約5秒かかった例がある(同上)
+- 認証が `false` になった後、同じ接続でトークンを取り直して認証する作りのSDKが複数ある(VTubeStudioJS、VTS-Sharp、vtubestudio-rs)
+- 省略できる項目を `null` で送ると、0として扱われた例がある([vtubestudio-rs #34](https://github.com/walfie/vtubestudio-rs/pull/34))。指定のない項目は、項目ごと送らない
+- 1時間以上つないだ後に切れた報告がある([VTS-Sharp #3](https://github.com/FomTarro/VTS-Sharp/issues/3)、原因は不明)
+- coovtsは、20秒ごとにpingを送る通信ライブラリを初期設定のまま使い、VTube Studio 1.35.10で確かめたと書いている

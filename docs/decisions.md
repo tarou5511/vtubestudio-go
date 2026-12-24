@@ -30,6 +30,31 @@
 
 `coder/websocket` をメモリ上の接続(`net.Pipe`)と `synctest` で動かし、0.5秒ごとの送信1時間分(7,200回)が約0.2秒で終わった。`-race` でも問題なし。書き方は `.claude/skills/go-test/references/synctest.md`。
 
+## 他の言語のSDKとの比較
+
+公式ページに載っている5つについて、動きの違いと不具合報告を調べた(2026-12-24)。コードは写していない。
+
+| SDK | 言語 | 確認した版 |
+|---|---|---|
+| [VTubeStudioJS](https://github.com/Hawkbat/VTubeStudioJS) | TypeScript | `7f964fd` |
+| [VTS-Sharp](https://github.com/FomTarro/VTS-Sharp) | C# | `d3b2e70` |
+| [vtubestudio-rs](https://github.com/walfie/vtubestudio-rs) | Rust | `ce34d5c` |
+| [pyvts](https://github.com/Genteki/pyvts) | Python | `54263f4` |
+| [coovts](https://github.com/lgc2333/coovts) | Python | `ff413f4` |
+
+| 見つけたこと | 決定 | 要件 |
+|---|---|---|
+| APIがオフのままで、原因が分からなかった報告がある(pyvts #42) | 失敗の文で確かめる点を伝える | R1.6、R5.2 |
+| `localhost` でつながらず、IPv4のアドレスならつながった報告がある(VTubeStudioJS #16) | IPv4とIPv6の両方を試す | R1.7 |
+| VTS-Sharpの上限は10MB。`coder/websocket` の初期設定は32,768バイト | 10MiBまで受け取る | R2.8 |
+| pyvts以外の4つは、保存済みトークンの確認から取り直しまでを自動で行う | 利用者が選んだときだけ行う | R4.7、R4.8 |
+| 時間切れなど、トークンと関係ない失敗でも取り直すSDKがある(VTubeStudioJS、VTS-Sharp) | 無効と分かったときだけ取り直す | R4.9、R4.10 |
+| pyvts以外の4つは、切断を利用者に知らせる | 知らせる | R6.8 |
+| pingで接続を確かめるSDKがある | 20秒ごとに確かめる | R6.7 |
+| 通信の内容を、トークンも含めて記録するSDKがある(vtubestudio-rsのdebugログ) | 記録しない | Q1 |
+| 要求の時間切れを初めから持つSDKがある(1秒、30秒)。5秒では許可の画面に間に合わないという報告がある(VTubeStudioJS #4) | 持たない。利用者が `context` で決める | R2.6 |
+| pyvts以外の4つは、自動で再接続する | 段階4で行う | なし |
+
 ## 段階
 
 小さく作り、段階ごとに動く版を残す。
