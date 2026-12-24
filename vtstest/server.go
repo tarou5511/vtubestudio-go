@@ -1,0 +1,204 @@
+// Package vtstest は、VTube Studio の代わりになるテスト用のサーバーを提供する。
+//
+// 使い方は net/http/httptest と同じ。
+//
+//	s := vtstest.NewServer()
+//	defer s.Close()
+//	c, err := vts.Dial(ctx, &vts.Options{URL: s.URL})
+//
+// 許可の画面には、初めは「許可」と答える。拒否や返事なしは、次のように指定する。
+//
+//	s.Fail("AuthenticationTokenRequest", 50) // 拒否
+//	s.Silence("AuthenticationTokenRequest")  // 返事をしない
+//
+// 公式文書で確かめた動きだけを持つ。名前の長さの検査や、トークンと名前の
+// 組の照合はしない。
+package vtstest
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+const (
+	apiName    = "VTubeStudioPublicAPI"
+	apiVersion = "1.0"
+)
+
+// Server は、偽の VTube Studio。複数のgoroutineから同時に使える。
+type Server struct {
+	URL string // vts.Options.URL に渡す接続先
+
+	http *httptest.Server
+
+	mu     sync.Mutex
+	conns  map[*websocket.Conn]bool
+	tokens map[string]bool
+	rules  map[string]rule // 普通と違う応答をする要求
+}
+
+type rule struct {
+	silent  bool
+	errorID int
+}
+
+// NewServer は、空いているポートでサーバーを始める。使い終わったら Close を呼ぶ。
+func NewServer() *Server {
+	s := &Server{
+		conns:  map[*websocket.Conn]bool{},
+		tokens: map[string]bool{},
+		rules:  map[string]rule{},
+	}
+	s.http = httptest.NewServer(http.HandlerFunc(s.serve))
+	s.URL = "ws" + strings.TrimPrefix(s.http.URL, "http")
+	return s
+}
+
+// Fail は、messageType の要求に、番号が id の APIError を返すようにする。
+func (s *Server) Fail(messageType string, id int) { s.set(messageType, rule{errorID: id}) }
+
+// Silence は、接続を保ったまま、messageType の要求に応答しないようにする。
+func (s *Server) Silence(messageType string) { s.set(messageType, rule{silent: true}) }
+
+// Reset は、messageType の要求への応答を元に戻す。
+func (s *Server) Reset(messageType string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.rules, messageType)
+}
+
+func (s *Server) set(messageType string, r rule) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rules[messageType] = r
+}
+
+// Disconnect は、今ある接続をすべて切る。新しい接続は受け付ける。
+// 発行したトークンは残る。
+func (s *Server) Disconnect() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		c.CloseNow()
+		delete(s.conns, c)
+	}
+}
+
+// Close は、接続をすべて切り、サーバーを終える。
+func (s *Server) Close() {
+	s.http.Close()
+	s.Disconnect()
+}
+
+type request struct {
+	APIName     string          `json:"apiName"`
+	APIVersion  string          `json:"apiVersion"`
+	RequestID   string          `json:"requestID"`
+	MessageType string          `json:"messageType"`
+	Data        json.RawMessage `json:"data"`
+}
+
+type object = map[string]any
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	c, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer c.CloseNow()
+	s.mu.Lock()
+	s.conns[c] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.conns, c)
+		s.mu.Unlock()
+	}()
+
+	authenticated := false
+	for {
+		_, b, err := c.Read(context.Background())
+		if err != nil {
+			return
+		}
+		messageType, id, data := s.answer(b, &authenticated)
+		if messageType == "" {
+			continue
+		}
+		out, err := json.Marshal(object{
+			"apiName":     apiName,
+			"apiVersion":  apiVersion,
+			"timestamp":   time.Now().UnixMilli(),
+			"messageType": messageType,
+			"requestID":   id,
+			"data":        data,
+		})
+		if err != nil {
+			return
+		}
+		if c.Write(context.Background(), websocket.MessageText, out) != nil {
+			return
+		}
+	}
+}
+
+// answer は、要求への応答を作る。応答しないときは、messageType を空にする。
+func (s *Server) answer(b []byte, authenticated *bool) (messageType, id string, data object) {
+	var r request
+	invalid := json.Unmarshal(b, &r) != nil
+	if r.RequestID == "" {
+		r.RequestID = rand.Text() // 公式も、省略されると適当なIDを付ける
+	}
+	fail := func(errorID int, message string) (string, string, object) {
+		return "APIError", r.RequestID, object{"errorID": errorID, "message": message}
+	}
+	switch {
+	case invalid:
+		return fail(2, "Invalid JSON.")
+	case r.APIName != apiName:
+		return fail(3, "Invalid apiName.")
+	case r.APIVersion != apiVersion:
+		return fail(4, "Invalid apiVersion.")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rule, ok := s.rules[r.MessageType]; ok {
+		if rule.silent {
+			return "", "", nil
+		}
+		return fail(rule.errorID, "Error requested by the test.")
+	}
+	switch r.MessageType {
+	case "APIStateRequest":
+		return "APIStateResponse", r.RequestID, object{
+			"active":                      true,
+			"vTubeStudioVersion":          "1.9.0",
+			"currentSessionAuthenticated": *authenticated,
+		}
+	case "AuthenticationTokenRequest":
+		token := rand.Text()
+		s.tokens[token] = true
+		return "AuthenticationTokenResponse", r.RequestID, object{"authenticationToken": token}
+	case "AuthenticationRequest":
+		var d struct {
+			Token string `json:"authenticationToken"`
+		}
+		json.Unmarshal(r.Data, &d) // 読めなければ、発行していないトークンとして扱う
+		*authenticated = s.tokens[d.Token]
+		reason := "Token valid. The plugin is authenticated for the duration of this session."
+		if !*authenticated {
+			reason = "Token invalid." // 公式に例がないので、仮の文
+		}
+		return "AuthenticationResponse", r.RequestID, object{"authenticated": *authenticated, "reason": reason}
+	}
+	return fail(7, "Unknown messageType: "+r.MessageType)
+}
