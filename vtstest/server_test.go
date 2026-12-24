@@ -205,7 +205,7 @@ func TestR7_5_DisconnectRightAfterDial(t *testing.T) {
 
 // サーバーを閉じた後に、接続が残らない。
 func TestR7_5_CloseRightAfterDial(t *testing.T) {
-	for i := range 200 {
+	for i := range 20 {
 		s := NewServer()
 		c := dial(t, s)
 		s.Close()

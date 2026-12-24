@@ -75,15 +75,23 @@ func Dial(ctx context.Context, opts *Options) (*Client, error) {
 		// 形の違うURLでは、パスワードがどこに入るか分からないので、文に載せない。
 		return nil, errors.New("vts: dial: URL must start with ws:// or wss:// and have a host")
 	}
-	var dialOpts websocket.DialOptions
-	if opts != nil {
-		dialOpts.HTTPClient = opts.httpClient
+	// http.DefaultTransport は差し替えられることがあるので使わない。
+	// 下の接続を受け取れないと、Close を時間内に打ち切れない(R6.4)。
+	tr := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 10 * time.Second,
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr}
+	if opts != nil && opts.httpClient != nil {
+		client = opts.httpClient
 	}
 	var raw net.Conn
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) { raw = info.Conn },
 	})
-	conn, resp, err := websocket.Dial(ctx, u.String(), &dialOpts)
+	conn, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPClient: client})
 	if err != nil {
 		return nil, dialError(ctx, u, resp, err)
 	}
@@ -140,7 +148,7 @@ func (c *Client) Close() error {
 		}
 		// websocket の Close には独自の5秒の待ちが複数あり、中断できない。
 		// 下の接続を切ると、どの待ちもすぐに終わる。
-		t := time.AfterFunc(closeTimeout, c.cut)
+		t := time.AfterFunc(closeTimeout, func() { c.raw.Close() })
 		defer t.Stop()
 		c.conn.Close(websocket.StatusNormalClosure, "")
 		c.stop()
@@ -184,15 +192,8 @@ func (c *Client) end(cause error) bool {
 func (c *Client) disconnect(cause string) {
 	if c.end(fmt.Errorf("%w: %s", ErrDisconnected, c.secrets.mask(cause))) {
 		c.stop()
-		c.cut()
-		c.conn.CloseNow()
-	}
-}
-
-// cut は、下の接続を直接切る。
-func (c *Client) cut() {
-	if c.raw != nil { // http.DefaultTransport が差し替えられていると、ないことがある
 		c.raw.Close()
+		c.conn.CloseNow()
 	}
 }
 
@@ -210,12 +211,20 @@ func (c *Client) readLoop() {
 	}
 }
 
+// sendFailed は、書き込みかpingの失敗を切断として扱う。
+// 接続がもう閉じているだけなら、本当の原因は読む係が知っているので任せる(R6.8)。
+func (c *Client) sendFailed(err error) {
+	if !errors.Is(err, net.ErrClosed) {
+		c.disconnect(err.Error())
+	}
+}
+
 func (c *Client) writeLoop() {
 	for {
 		select {
 		case b := <-c.out:
 			if err := c.conn.Write(c.life, websocket.MessageText, b); err != nil {
-				c.disconnect(err.Error())
+				c.sendFailed(err)
 				return
 			}
 		case <-c.done:
@@ -234,7 +243,7 @@ func (c *Client) pingLoop() {
 			err := c.conn.Ping(ctx)
 			cancel()
 			if err != nil {
-				c.disconnect(err.Error())
+				c.sendFailed(err)
 				return
 			}
 		case <-c.done:

@@ -44,6 +44,45 @@ func TestR6_1_R6_2_R6_8_Disconnect(t *testing.T) {
 	}
 }
 
+// 要求を送っている最中に切られても、相手が示した理由が残る。
+func TestR6_8_ReasonWhileSending(t *testing.T) {
+	url := rawServer(t, func(c *websocket.Conn) {
+		read(c)
+		c.Close(websocket.StatusGoingAway, "shutting-down")
+	})
+	lost := 0
+	for range 300 {
+		c := mustDial(t, &Options{URL: url})
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Go(func() {
+				for c.Err() == nil {
+					ask(t.Context(), c, i)
+				}
+			})
+		}
+		wg.Wait()
+		if !strings.Contains(c.Err().Error(), "shutting-down") {
+			lost++
+		}
+		c.Close()
+	}
+	if lost > 0 {
+		t.Errorf("300回中%d回、理由が消えた", lost)
+	}
+}
+
+// 閉じた接続への書き込みの失敗は、原因として記録しない。
+func TestR6_8_ClosedWriteIsNotCause(t *testing.T) {
+	c := &Client{stop: func() {}, done: make(chan struct{}), secrets: newSecrets()}
+	defer func() {
+		if recover() != nil || c.Err() != nil {
+			t.Errorf("記録された: %v", c.Err())
+		}
+	}()
+	c.sendFailed(fmt.Errorf("write: %w", net.ErrClosed))
+}
+
 // 要求を送っていなくても、切断が分かる。
 func TestR6_8_DoneWithoutRequest(t *testing.T) {
 	cut := make(chan struct{})
@@ -146,6 +185,18 @@ func TestR6_4_CloseWhileReceiving(t *testing.T) {
 			go func() { time.Sleep(200 * time.Millisecond); c.Write(message) }()
 			io.Copy(io.Discard, c)
 		}, true},
+		{"stalled message", func(c net.Conn) {
+			go io.Copy(io.Discard, c)
+			// 1MiBのメッセージを、閉じている途中まで少しずつ送って止まる。
+			c.Write([]byte{0x81, 127, 0, 0, 0, 0, 0, 0x10, 0, 0})
+			for range 40 {
+				time.Sleep(20 * time.Millisecond)
+				if _, err := c.Write(make([]byte, 700)); err != nil {
+					return
+				}
+			}
+			time.Sleep(time.Minute)
+		}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,13 +205,13 @@ func TestR6_4_CloseWhileReceiving(t *testing.T) {
 				if tt.request {
 					go ask(t.Context(), c, 1)
 				}
-				synctest.Wait()
+				time.Sleep(300 * time.Millisecond)
 				start := time.Now()
 				c.Close()
 				if d := time.Since(start); d >= 5*time.Second {
 					t.Errorf("Close に %v かかった", d)
 				}
-				time.Sleep(time.Minute) // 相手のgoroutineが終わるのを待つ
+				time.Sleep(2 * time.Minute) // 相手のgoroutineが終わるのを待つ
 			})
 		})
 	}

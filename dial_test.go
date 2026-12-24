@@ -53,6 +53,23 @@ func TestR1_2_CustomURL(t *testing.T) {
 	}
 }
 
+// http.DefaultTransport の差し替えに影響されない。
+func TestR1_2_R6_4_ReplacedDefaultTransport(t *testing.T) {
+	old := http.DefaultTransport
+	defer func() { http.DefaultTransport = old }()
+	http.DefaultTransport = roundTripper(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("replaced")
+	})
+	c := mustDial(t, &Options{URL: rawServer(t, serveEcho)})
+	if c.raw == nil {
+		t.Error("下の接続が分からないので、Close を打ち切れない")
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestR1_2_WSS(t *testing.T) {
 	s := httptest.NewTLSServer(accept(nil, serveEcho))
 	defer s.Close()
