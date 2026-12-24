@@ -18,6 +18,7 @@ var (
 	// ErrPermissionRequired は、要求に必要な許可がないことを示す(9番)。
 	ErrPermissionRequired = errors.New("vts: permission required")
 	// ErrTokenDenied は、VTube Studio の画面で利用を拒否されたことを示す(50番)。
+	// 認証した後に許可を取り消されたときも、どの要求でもこれが返る。
 	ErrTokenDenied = errors.New("vts: token request denied by the user")
 	// ErrTokenPending は、別の許可の画面が開いたままであることを示す(51番)。
 	ErrTokenPending = errors.New("vts: another token request is waiting for the user")
@@ -84,6 +85,8 @@ func newSecrets() secrets {
 			defer mu.Unlock()
 			if token != "" && !slices.Contains(tokens, token) {
 				tokens = append(tokens, token)
+				// 一方が他方の一部でも残りが出ないように、長いものから置き換える。
+				slices.SortFunc(tokens, func(a, b string) int { return len(b) - len(a) })
 			}
 		},
 		mask: func(text string) string {

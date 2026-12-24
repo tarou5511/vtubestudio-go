@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -64,6 +65,16 @@ func TestR4_1_R4_2_R4_3_RequestToken(t *testing.T) {
 				t.Errorf("送った要求: %v", m)
 			}
 		})
+	}
+}
+
+// 大きいアイコンでも、偽のサーバーが切らない。
+func TestR4_2_LargeIcon(t *testing.T) {
+	_, c := fakeVTS(t)
+	p := plugin
+	p.Icon = make([]byte, 1<<20)
+	if _, err := c.RequestToken(t.Context(), p); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -281,11 +292,39 @@ func TestQ1_TokenNotInErrors(t *testing.T) {
 				for e := err; e != nil; e = errors.Unwrap(e) {
 					noSecret(t, e)
 				}
-				c.Close() // 動いている間に表示すると、競合の検査にかかる
-				noSecret(t, c)
 			})
 		}
 	}
+}
+
+// 一方が他方の先頭と同じトークンでも、残りを出さない。
+func TestQ1_OverlappingTokens(t *testing.T) {
+	c := respond(t, "AuthenticationResponse", `{"authenticated":false,"reason":"bad `+secret+`"}`)
+	c.Authenticate(t.Context(), plugin, secret[:8])
+	err := c.Authenticate(t.Context(), plugin, secret)
+	if err == nil || strings.Contains(err.Error(), secret[8:]) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Client を表示しても、トークンが出ない。
+func TestQ1_TokenNotInPrintedClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := mustDial(t, pipeServer(t, nil, func(c *websocket.Conn) {
+			reply(c, read(c).id(), "AuthenticationTokenResponse", `{"authenticationToken":"`+secret+`"}`)
+			reply(c, read(c).id(), "AuthenticationResponse", `{"authenticated":true}`)
+			drain(c)
+		}))
+		token, err := c.RequestToken(t.Context(), plugin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Authenticate(t.Context(), plugin, token); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait() // 通信ライブラリの後片付けと重ならないように待つ
+		noSecret(t, c)
+	})
 }
 
 func noSecret(t *testing.T, v any) {

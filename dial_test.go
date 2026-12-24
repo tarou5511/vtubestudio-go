@@ -53,10 +53,23 @@ func TestR1_2_CustomURL(t *testing.T) {
 	}
 }
 
+func TestR1_2_WSS(t *testing.T) {
+	s := httptest.NewTLSServer(accept(nil, serveEcho))
+	defer s.Close()
+	c := mustDial(t, &Options{URL: "wss" + strings.TrimPrefix(s.URL, "https"), httpClient: s.Client()})
+	if err := ask(t.Context(), c, 1); err != nil {
+		t.Error(err)
+	}
+	if _, ok := c.raw.(*net.TCPConn); !ok {
+		t.Errorf("下の接続が %T", c.raw)
+	}
+}
+
 func TestR1_3_InvalidURL(t *testing.T) {
 	for _, url := range []string{
 		"http://localhost:8001", "https://localhost:8001", "localhost:8001", "127.0.0.1:8001",
 		"ws://", "ws:///path", "ws:localhost:8001", "://x", "ws://user:hunter2@host:bad",
+		"ws:user:hunter2@host:8001", "user:hunter2@host:8001", "http:user:hunter2@host", "ws:///user:hunter2@host",
 	} {
 		t.Run(url, func(t *testing.T) {
 			var calls atomic.Int32

@@ -85,10 +85,11 @@ func (s *Server) set(messageType string, r rule) {
 // 発行したトークンは残る。
 func (s *Server) Disconnect() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for c := range s.conns {
+	conns := s.conns
+	s.conns = map[*websocket.Conn]bool{}
+	s.mu.Unlock()
+	for c := range conns {
 		c.CloseNow()
-		delete(s.conns, c)
 	}
 }
 
@@ -109,14 +110,18 @@ type request struct {
 type object = map[string]any
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	// 相手は、Accept の途中でつながったと知る。Disconnect が切り損ねないように、
+	// 登録するまでロックを離さない。
+	s.mu.Lock()
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
+		s.mu.Unlock()
 		return
 	}
-	defer c.CloseNow()
-	s.mu.Lock()
 	s.conns[c] = true
 	s.mu.Unlock()
+	defer c.CloseNow()
+	c.SetReadLimit(-1) // 大きいアイコンも受け取る。公式に上限の記載はない
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, c)
@@ -178,6 +183,8 @@ func (s *Server) answer(b []byte, authenticated *bool) (messageType, id string, 
 		return fail(rule.errorID, "Error requested by the test.")
 	}
 	switch r.MessageType {
+	case "":
+		return fail(6, "messageType is missing.")
 	case "APIStateRequest":
 		return "APIStateResponse", r.RequestID, object{
 			"active":                      true,
@@ -190,10 +197,20 @@ func (s *Server) answer(b []byte, authenticated *bool) (messageType, id string, 
 		return "AuthenticationTokenResponse", r.RequestID, object{"authenticationToken": token}
 	case "AuthenticationRequest":
 		var d struct {
-			Token string `json:"authenticationToken"`
+			Token     *string `json:"authenticationToken"`
+			Name      *string `json:"pluginName"`
+			Developer *string `json:"pluginDeveloper"`
 		}
-		json.Unmarshal(r.Data, &d) // 読めなければ、発行していないトークンとして扱う
-		*authenticated = s.tokens[d.Token]
+		json.Unmarshal(r.Data, &d) // 読めない項目は、ないものとして扱う
+		switch {
+		case d.Token == nil:
+			return fail(100, "authenticationToken is missing.")
+		case d.Name == nil:
+			return fail(101, "pluginName is missing.")
+		case d.Developer == nil:
+			return fail(102, "pluginDeveloper is missing.")
+		}
+		*authenticated = s.tokens[*d.Token]
 		reason := "Token valid. The plugin is authenticated for the duration of this session."
 		if !*authenticated {
 			reason = "Token invalid." // 公式に例がないので、仮の文

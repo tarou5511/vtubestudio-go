@@ -187,6 +187,37 @@ func TestR7_5_Disconnect(t *testing.T) {
 	}
 }
 
+// つながった直後でも、切り損ねない。
+func TestR7_5_DisconnectRightAfterDial(t *testing.T) {
+	s := NewServer()
+	defer s.Close()
+	for i := range 300 {
+		c := dial(t, s)
+		s.Disconnect()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		if _, _, err := c.Read(ctx); err == nil || ctx.Err() != nil {
+			t.Fatalf("%d回目で切れていない: %v", i, err)
+		}
+		cancel()
+		c.CloseNow()
+	}
+}
+
+// サーバーを閉じた後に、接続が残らない。
+func TestR7_5_CloseRightAfterDial(t *testing.T) {
+	for i := range 200 {
+		s := NewServer()
+		c := dial(t, s)
+		s.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		if _, _, err := c.Read(ctx); err == nil || ctx.Err() != nil {
+			t.Fatalf("%d回目で切れていない: %v", i, err)
+		}
+		cancel()
+		c.CloseNow()
+	}
+}
+
 func TestR7_6_Silence(t *testing.T) {
 	s, c := start(t)
 	s.Silence(stateType)
@@ -206,6 +237,10 @@ func TestR7_1_InvalidRequests(t *testing.T) {
 		{"apiName", `{"apiName":"x","apiVersion":"1.0","requestID":"a","messageType":"APIStateRequest"}`, 3},
 		{"apiVersion", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"9","requestID":"a","messageType":"APIStateRequest"}`, 4},
 		{"messageType", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","requestID":"a","messageType":"NoSuchRequest"}`, 7},
+		{"no messageType", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","requestID":"a"}`, 6},
+		{"no token", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","messageType":"AuthenticationRequest","data":{` + plugin + `}}`, 100},
+		{"no name", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","messageType":"AuthenticationRequest","data":{"pluginDeveloper":"a","authenticationToken":"b"}}`, 101},
+		{"no developer", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","messageType":"AuthenticationRequest","data":{"pluginName":"a","authenticationToken":"b"}}`, 102},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			raw(t, c, tt.body)

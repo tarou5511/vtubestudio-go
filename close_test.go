@@ -2,7 +2,13 @@ package vts
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"runtime"
 	"strings"
 	"sync"
@@ -84,6 +90,80 @@ func TestR6_3_R6_4_Q3_CloseSilentPeer(t *testing.T) {
 			t.Errorf("待っていた要求に %v かかった", d)
 		}
 	})
+}
+
+// rawPeer は、接続の手順だけを行い、その後のやり取りを h に任せる。
+// websocket を通さないので、close に返事をしない相手を作れる。
+func rawPeer(t *testing.T, h func(net.Conn)) *Options {
+	l := &pipeListener{ch: make(chan net.Conn), done: make(chan struct{})}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+			"Sec-WebSocket-Accept: %s\r\n\r\n", base64.StdEncoding.EncodeToString(sum[:]))
+		h(conn)
+	})}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+	return &Options{httpClient: &http.Client{Transport: &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			a, b := net.Pipe()
+			l.ch <- b
+			return a, nil
+		},
+	}}}
+}
+
+// close に返事をしない相手から、閉じている途中にメッセージが届く。
+func TestR6_4_CloseWhileReceiving(t *testing.T) {
+	message := []byte{0x81, 2, '{', '}'} // テキストのフレーム
+	tests := []struct {
+		name    string
+		peer    func(net.Conn)
+		request bool // 閉じる前に、要求の書き込みを詰まらせる
+	}{
+		{"one message", func(c net.Conn) {
+			go func() { time.Sleep(time.Second); c.Write(message) }()
+			io.Copy(io.Discard, c)
+		}, false},
+		{"many messages", func(c net.Conn) {
+			go func() {
+				for {
+					time.Sleep(300 * time.Millisecond)
+					if _, err := c.Write(message); err != nil {
+						return
+					}
+				}
+			}()
+			io.Copy(io.Discard, c)
+		}, false},
+		{"blocked write", func(c net.Conn) {
+			time.Sleep(2500 * time.Millisecond)
+			go func() { time.Sleep(200 * time.Millisecond); c.Write(message) }()
+			io.Copy(io.Discard, c)
+		}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := mustDial(t, rawPeer(t, tt.peer))
+				if tt.request {
+					go ask(t.Context(), c, 1)
+				}
+				synctest.Wait()
+				start := time.Now()
+				c.Close()
+				if d := time.Since(start); d >= 5*time.Second {
+					t.Errorf("Close に %v かかった", d)
+				}
+				time.Sleep(time.Minute) // 相手のgoroutineが終わるのを待つ
+			})
+		})
+	}
 }
 
 func TestR6_4_CloseHandshake(t *testing.T) {

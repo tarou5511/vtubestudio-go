@@ -2,9 +2,12 @@ package vts
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"sync"
 	"time"
@@ -39,6 +42,7 @@ func (o *Options) url() string {
 // 使い終わったら Close を呼ぶ。
 type Client struct {
 	conn    *websocket.Conn
+	raw     net.Conn // conn の下の接続。待たずに切るときに使う
 	secrets secrets
 
 	// life は接続の寿命。読み書きには、利用者の ctx ではなくこれを使う。
@@ -68,19 +72,28 @@ func Dial(ctx context.Context, opts *Options) (*Client, error) {
 		return nil, errors.New("vts: dial: invalid URL")
 	}
 	if (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {
-		return nil, fmt.Errorf("vts: dial: URL must start with ws:// or wss:// and have a host: %q", u.Redacted())
+		// 形の違うURLでは、パスワードがどこに入るか分からないので、文に載せない。
+		return nil, errors.New("vts: dial: URL must start with ws:// or wss:// and have a host")
 	}
 	var dialOpts websocket.DialOptions
 	if opts != nil {
 		dialOpts.HTTPClient = opts.httpClient
 	}
+	var raw net.Conn
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) { raw = info.Conn },
+	})
 	conn, resp, err := websocket.Dial(ctx, u.String(), &dialOpts)
 	if err != nil {
 		return nil, dialError(ctx, u, resp, err)
 	}
+	if t, ok := raw.(*tls.Conn); ok {
+		raw = t.NetConn() // tls.Conn の Close は、相手が読まないと待つことがある
+	}
 	conn.SetReadLimit(maxMessageSize)
 	c := &Client{
 		conn:    conn,
+		raw:     raw,
 		secrets: newSecrets(),
 		out:     make(chan []byte),
 		done:    make(chan struct{}),
@@ -125,7 +138,9 @@ func (c *Client) Close() error {
 		if !c.end(ErrClosed) {
 			return // 先に切れている。片付けは気づいた係が行う
 		}
-		t := time.AfterFunc(closeTimeout, c.stop)
+		// websocket の Close には独自の5秒の待ちが複数あり、中断できない。
+		// 下の接続を切ると、どの待ちもすぐに終わる。
+		t := time.AfterFunc(closeTimeout, c.cut)
 		defer t.Stop()
 		c.conn.Close(websocket.StatusNormalClosure, "")
 		c.stop()
@@ -169,7 +184,15 @@ func (c *Client) end(cause error) bool {
 func (c *Client) disconnect(cause string) {
 	if c.end(fmt.Errorf("%w: %s", ErrDisconnected, c.secrets.mask(cause))) {
 		c.stop()
+		c.cut()
 		c.conn.CloseNow()
+	}
+}
+
+// cut は、下の接続を直接切る。
+func (c *Client) cut() {
+	if c.raw != nil { // http.DefaultTransport が差し替えられていると、ないことがある
+		c.raw.Close()
 	}
 }
 
