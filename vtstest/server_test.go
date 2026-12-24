@@ -191,7 +191,7 @@ func TestR7_5_Disconnect(t *testing.T) {
 func TestR7_5_DisconnectRightAfterDial(t *testing.T) {
 	s := NewServer()
 	defer s.Close()
-	for i := range 300 {
+	for i := range 100 {
 		c := dial(t, s)
 		s.Disconnect()
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)

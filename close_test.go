@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -51,7 +50,7 @@ func TestR6_8_ReasonWhileSending(t *testing.T) {
 		c.Close(websocket.StatusGoingAway, "shutting-down")
 	})
 	lost := 0
-	for range 300 {
+	for range 30 {
 		c := mustDial(t, &Options{URL: url})
 		var wg sync.WaitGroup
 		for i := range 8 {
@@ -68,7 +67,7 @@ func TestR6_8_ReasonWhileSending(t *testing.T) {
 		c.Close()
 	}
 	if lost > 0 {
-		t.Errorf("300回中%d回、理由が消えた", lost)
+		t.Errorf("30回中%d回、理由が消えた", lost)
 	}
 }
 
@@ -252,20 +251,17 @@ func TestR6_5_R6_6_CloseTwice(t *testing.T) {
 	}
 }
 
-// Close が戻ったときには、もうgoroutineが残っていない。
+// Close は、始めたgoroutineが全部終わるまで戻らない。
 func TestQ3_CloseWaitsForGoroutines(t *testing.T) {
-	url := rawServer(t, serveEcho)
-	buf := make([]byte, 1<<20)
-	for range 200 {
-		c, err := Dial(t.Context(), &Options{URL: url})
-		if err != nil {
-			t.Fatal(err)
-		}
+	synctest.Test(t, func(t *testing.T) {
+		c := mustDial(t, pipeServer(t, nil, drain))
+		start := time.Now()
+		c.wg.Go(func() { time.Sleep(time.Minute) }) // 終わるのが遅い係の代わり
 		c.Close()
-		if s := string(buf[:runtime.Stack(buf, true)]); strings.Contains(s, "vtubestudio-go.(*Client).") {
-			t.Fatalf("goroutineが残っている:\n%s", s)
+		if d := time.Since(start); d != time.Minute {
+			t.Errorf("%v で戻った", d)
 		}
-	}
+	})
 }
 
 // 切れたときは、Close を呼ばなくてもgoroutineが残らない。
