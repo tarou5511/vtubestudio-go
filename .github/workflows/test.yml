@@ -1,0 +1,43 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        go: ['1.26.x', '1.27.x']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...
+      - name: 並列処理の検査
+        if: runner.os == 'Linux'
+        run: go test -race ./...
+      - name: 書式と依存の確認
+        if: runner.os == 'Linux'
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod tidy -diff
+      - name: 要件番号の対応の確認
+        if: runner.os == 'Linux' && hashFiles('specs/*/requirements.md') != ''
+        run: go run .claude/skills/spec-design/scripts/trace.go
+      - name: 既知の脆弱性の確認
+        if: runner.os == 'Linux'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

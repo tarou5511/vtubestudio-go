@@ -1,0 +1,18 @@
+# 手元だけの設定とメモ
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+
+# 秘密情報(VTube Studioの認証トークンを含む)
+.env
+.env.*
+*.token
+/private/
+
+# ビルドとテストの生成物
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+*.prof
