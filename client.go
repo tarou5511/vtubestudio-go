@@ -45,6 +45,8 @@ type Client struct {
 	mu      sync.Mutex
 	err     error    // 終わった原因。最初の1つだけを残す
 	session *session // 今の接続。切れていれば nil
+
+	registrations map[string]*registration // 通知の登録。種類ごとに1つ
 }
 
 // Dial は、VTube Studio に接続する。opts が nil なら初期設定を使う。
@@ -173,11 +175,14 @@ func (c *Client) current() (*session, error) {
 	return c.session, nil
 }
 
-// finish は、終わった原因を記録して done を閉じる。c.mu を持って呼ぶ。
+// finish は、終わった原因を記録し、done を閉じ、通知の登録を終わらせる。c.mu を持って呼ぶ。
 func (c *Client) finish(cause error) {
 	if c.err == nil {
 		c.err = cause
 		close(c.done)
+		for _, r := range c.registrations {
+			r.end(fmt.Errorf("vts: %w", cause), false)
+		}
 	}
 }
 

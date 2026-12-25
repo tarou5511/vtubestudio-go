@@ -95,6 +95,8 @@ var (
 	// ErrNoResponse は、ライブラリが自分で送った要求に、VTube Studio が応答しないことを示す。
 	// 利用者が ctx を渡す要求では使わない。
 	ErrNoResponse = errors.New("no response from VTube Studio")
+	// ErrAlreadySubscribed は、その種類の通知を、この接続でもう登録していることを示す。
+	ErrAlreadySubscribed = errors.New("already subscribed")
 	// ErrClosed は、Client.Close で閉じた後であることを示す。
 	ErrClosed = errors.New("client closed")
 )

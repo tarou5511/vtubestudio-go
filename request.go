@@ -108,13 +108,17 @@ func (s *session) unregister(id string) {
 	delete(s.pending, id)
 }
 
-// deliver は、届いたメッセージを待っている要求に渡す。
+// deliver は、届いた応答を待っている要求に、通知を登録に渡す。
 // JSONとして読めなければ false を返す(R2.7)。
 func (s *session) deliver(b []byte) bool {
 	var r response
 	// 項目の型が違うだけなら、読めた項目で相手を探す。
 	if err := json.Unmarshal(b, &r); err != nil && !json.Valid(b) {
 		return false
+	}
+	if strings.HasSuffix(r.MessageType, "Event") { // requestID は、応答との対応に使わない(R16.12)
+		s.c.notify(r.MessageType, r.Data)
+		return true
 	}
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
