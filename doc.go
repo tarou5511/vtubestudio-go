@@ -1,7 +1,7 @@
 // Package vts は、VTube Studio の公開APIをGoから使うための非公式ライブラリ。
 //
 // Dial でつなぎ、Client.Login で認証する。その後、ホットキーの一覧と実行、モデルの
-// 切り替えと移動、表情、ArtMeshの色、アイテムの一覧、パラメータの操作、通知の受け取りが
+// 切り替えと移動、表情、ArtMeshの色、アイテムの操作、パラメータの操作、通知の受け取りが
 // できる。開発中のため、公開する名前は変わることがある。
 //
 // # ホットキー
@@ -22,6 +22,16 @@
 //
 // モデルの名前は、VTube Studio の返す場所によって大文字と小文字が違うことがある。
 // 見分けるにはIDを使う。
+//
+// # アイテム
+//
+// [Client.LoadItem] でPCのファイルを、[Client.LoadItemImage] で画像のデータを置き、返された [Item] の
+// ID を [Client.MoveItems] や [Client.PinItem] に渡す。置いたアイテムは、接続が切れると消える。
+// [ItemOptions] の KeepAfterDisconnect を真にすると残る。[Client.UnloadItems] は、指定しなければ、
+// 自分が置いたものだけを消す。
+//
+// 利用者が画面で答える [Client.LoadItemImage]、[Client.RequestPermission]、[Client.SelectArtMeshes] は、
+// 答えるまで戻らない。ctx を中断しても、画面は残る。
 //
 // # パラメータ
 //

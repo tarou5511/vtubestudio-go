@@ -2,7 +2,7 @@
 
 [VTube Studio](https://denchisoft.com/) の公開APIをGoから使うためのライブラリ(非公式)。
 
-**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、モデルの切り替えと移動、表情、ArtMeshの色、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。VTube Studio 1.35.10で動くことを確かめました。ただし、追跡、背景、モデルの設定、画面効果の通知は、登録できることだけを確かめ、届く所までは試していません。予定は [docs/decisions.md](docs/decisions.md) にあります。
+**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、モデルの切り替えと移動、表情、ArtMeshの色と選択、アイテムを置く・動かす・モデルに固定する操作、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。VTube Studio 1.35.10で動くことを確かめました。ただし、アイテムの操作とArtMeshの選択は、このライブラリからはまだ偽のサーバーでしか試していません。追跡、背景、モデルの設定、画面効果の通知は、登録できることだけを確かめ、届く所までは試していません。予定は [docs/decisions.md](docs/decisions.md) にあります。
 
 ## 使い方
 
@@ -59,6 +59,17 @@ for e := range hotkeys.Events() { // 登録が終わるとループも終わる
 return hotkeys.Err()
 ```
 
+アイテムは、置いて、動かして、消せます。
+
+```go
+item, err := c.LoadItem(ctx, "hat.png", vts.ItemOptions{X: new(0.5), Size: new(0.3)})
+if err != nil {
+	return err
+}
+// 1秒かけて動かす。書かない項目は変わらない
+_, err = c.MoveItems(ctx, vts.ItemMove{ID: item.ID, X: new(-0.5), Duration: time.Second})
+```
+
 接続するときに `Reconnect` を選ぶと、VTube Studioを起動し直しても、認証、通知、保っている値が自動で続きます。
 
 ```go
@@ -77,19 +88,26 @@ c, err := vts.Dial(ctx, &vts.Options{Reconnect: true})
 | 画面に置いたLive2Dアイテムのホットキーを調べる、実行する | `Items`、`ItemHotkeys`、`TriggerItemHotkey` |
 | 今のモデルを調べる、切り替える、取り外す、動かす | `CurrentModel`、`LoadModel`、`UnloadModel`、`MoveModel` |
 | 表情を調べる、切り替える | `Expressions`、`ExpressionDetails`、`Expression`、`SetExpression` |
-| ArtMeshを調べる、色を付ける | `ArtMeshes`、`TintArtMeshes` |
+| ArtMeshを調べる、色を付ける、利用者に選んでもらう | `ArtMeshes`、`TintArtMeshes`、`SelectArtMeshes` |
+| アイテムを調べる(置いたもの、PCのファイル、置けるか) | `Items`、`ItemFiles`、`ItemSlots` |
+| アイテムを置く、消す | `LoadItem`、`LoadItemImage`、`UnloadItems`、`UnloadAllItems` |
+| アイテムを動かす、モデルの部品の間に挟む、見た目を変える | `MoveItems`、`SortItem`、`ControlItem` |
+| アイテムをモデルに固定する、外す | `PinItem`、`UnpinItem` |
+| 追加の許可を求める、調べる | `RequestPermission`、`Permissions` |
 | パラメータの値を1回送る、保つ | `InjectParameters`、`HoldParameters` |
 | パラメータと今の値を調べる | `Parameters`、`Parameter`、`Live2DParameters` |
 | 顔が見つかっているか、動作の情報、フォルダ、光の色を調べる | `FaceFound`、`Statistics`、`Folders`、`SceneLighting` |
 | 自分用のパラメータを作る、消す | `CreateParameter`、`DeleteParameter` |
 | 通知を受け取る: モデル | `SubscribeModelLoaded`、`SubscribeModelMoved`、`SubscribeModelOutline`、`SubscribeModelAnimation`、`SubscribeModelConfigChanged` |
-| 通知を受け取る: そのほか | `SubscribeHotkeyTriggered`、`SubscribeTrackingStatus`、`SubscribeBackgroundChanged`、`SubscribePostProcessing`、`SubscribeCubismEditor`、`SubscribeTest` |
+| 通知を受け取る: そのほか | `SubscribeHotkeyTriggered`、`SubscribeTrackingStatus`、`SubscribeBackgroundChanged`、`SubscribePostProcessing`、`SubscribeCubismEditor`、`SubscribeItem`、`SubscribeModelClicked`、`SubscribeTest` |
 | 専用の関数がない要求と通知を、名前とJSONで使う | `Request`、`SubscribeRaw` |
 | 切れたことと、つなぎ直したことを知る | `StateChanges` |
 
 `LoadModel` は、読み込みが終わる前に戻ります。終わったことは `SubscribeModelLoaded` で分かります。続けて切り替えるには、2秒空ける必要があります。
 
 ArtMeshに付けた色は、接続が切れると元に戻ります。`Reconnect` を選んでも、付け直しません。
+
+`LoadItem` と `LoadItemImage` で置いたアイテムも、接続が切れると消え、置き直しません。残すには `ItemOptions` の `KeepAfterDisconnect` を真にします。`LoadItemImage` は、先に `RequestPermission` で許可をもらう必要があり、初めは画像ごとに利用者に確かめる画面が出ます。
 
 モデルのLive2Dパラメータ(`ParamAngleX` など)には、直接送れません。最初からあるパラメータか自分で作ったパラメータに送り、VTube Studioの画面でモデルに割り当てます。
 

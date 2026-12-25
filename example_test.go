@@ -411,3 +411,135 @@ func ExampleClient_Request() {
 	fmt.Println(data.Items[0].File)
 	// Output: pudding
 }
+
+func ExampleClient_LoadItem() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetItemFiles(vtstest.ItemFile{Name: "hat.png", Type: "PNG"})
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	// 指定しない項目は、VTube Studio が決める。接続が切れると、アイテムは消える。
+	item, err := c.LoadItem(ctx, "hat.png", vts.ItemOptions{X: new(0.5), Y: new(0.5), Size: new(0.3)})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1秒かけて、横だけを動かす。
+	results, err := c.MoveItems(ctx,
+		vts.ItemMove{ID: item.ID, X: new(-0.5), Duration: time.Second, Easing: vts.EaseOut},
+		vts.ItemMove{ID: "ない", X: new(0.0)},
+	)
+	fmt.Println("ない:", errors.Is(err, vts.ErrItemNotFound))
+	for _, r := range results {
+		fmt.Println("動いた:", r.Err == nil)
+	}
+
+	// 自分が置いたものだけを消す。
+	removed, err := c.UnloadItems(ctx, vts.ItemMatch{Own: true})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, it := range removed {
+		fmt.Println("消した:", it.FileName)
+	}
+	// Output:
+	// ない: true
+	// 動いた: true
+	// 動いた: false
+	// 消した: hat.png
+}
+
+func ExampleClient_LoadItemImage() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	// 初めの1回は、VTube Studio に許可を求める画面が出る。
+	err := c.RequestPermission(ctx, vts.PermissionLoadImages)
+	if errors.Is(err, vts.ErrPermissionDenied) {
+		fmt.Println("断られた")
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	data := []byte("PNGのファイルの中身") // os.ReadFile などで読む
+	_, err = c.LoadItemImage(ctx, vts.ItemImage{FileName: "my-badge.png", Data: data}, vts.ItemOptions{})
+	if errors.Is(err, vts.ErrItemRejected) {
+		fmt.Println("この画像は断られた")
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("置いた")
+	// Output: 置いた
+}
+
+func ExampleClient_PinItem() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetModels(vtstest.Model{ID: "m1", Name: "Akari", Loaded: true, ArtMeshes: []vtstest.ArtMesh{{Name: "hair_right6"}}})
+	server.SetItems(vtstest.Item{ID: "i1", FileName: "hat.png", Type: "PNG"})
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	// モデルの上のクリックを1回待ち、その位置に固定する。
+	clicks, err := c.SubscribeModelClicked(ctx, true)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer clicks.Unsubscribe(ctx)
+	server.Emit("ModelClickedEvent", json.RawMessage(`{"modelLoaded":true,"modelWasClicked":true,"mouseButtonID":0,
+		"clickPosition":{"x":0.1,"y":0.4},"artMeshHits":[{"artMeshOrder":0,"hitInfo":{"modelID":"m1","artMeshID":"hair_right6",
+		"vertexID1":80,"vertexID2":76,"vertexID3":75,"vertexWeight1":0.5,"vertexWeight2":0.25,"vertexWeight3":0.25}}]}`))
+	for e := range clicks.Events() {
+		if len(e.ArtMeshes) == 0 {
+			continue
+		}
+		if err := c.PinItem(ctx, "i1", vts.ItemPin{At: e.ArtMeshes[0].Position}); err != nil {
+			log.Fatal(err)
+		}
+		break
+	}
+
+	items, err := c.Items(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("固定した所:", items[0].PinnedArtMesh)
+	// Output: 固定した所: hair_right6
+}
+
+func ExampleClient_SelectArtMeshes() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetModels(vtstest.Model{ID: "m1", Name: "Akari", Loaded: true, ArtMeshes: []vtstest.ArtMesh{
+		{Name: "hair_1"}, {Name: "hair_2"}, {Name: "eye"},
+	}})
+	server.AnswerSelection("hair_1", "hair_2") // 本物では、利用者が画面で選ぶ
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	choice, err := c.SelectArtMeshes(ctx, vts.ArtMeshSelection{Text: "赤くする部品を選んでください"})
+	if errors.Is(err, vts.ErrSelectionCanceled) {
+		fmt.Println("取り消された")
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	n, err := c.TintArtMeshes(ctx, vts.Tint{Color: color.NRGBA{255, 0, 0, 255}}, vts.ArtMeshMatch{Names: choice.Selected})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("赤くした数:", n)
+	// Output: 赤くした数: 2
+}
