@@ -10,11 +10,11 @@ import (
 // respond は、どの要求にも同じ応答を返すサーバーにつなぐ。
 func respond(t *testing.T, messageType, data string) *Client {
 	t.Helper()
-	return mustDial(t, &Options{URL: rawServer(t, func(c *websocket.Conn) {
+	return mustDial(t, pipeServer(t, nil, func(c *websocket.Conn) {
 		for m := read(c); m != nil; m = read(c) {
 			reply(c, m.id(), messageType, data)
 		}
-	})})
+	}))
 }
 
 func TestR3_1_R2_3_APIState(t *testing.T) {

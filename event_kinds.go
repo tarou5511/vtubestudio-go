@@ -250,3 +250,117 @@ func (c *Client) SubscribeCubismEditor(ctx context.Context) (*Subscription[Cubis
 		return CubismEditorEvent{*d.Connecting, *d.Connected, *d.Sending}, true
 	})
 }
+
+// ItemEvent は、アイテムが置かれた、消された、クリックされたなどの通知。
+type ItemEvent struct {
+	Type     string // 何が起きたか。VTube Studio から届いた文字のまま
+	ItemID   string // Item の ID
+	FileName string
+	Position Point
+}
+
+// ItemFilter は、受け取るアイテムの通知の絞り込み。ゼロ値なら、すべて受け取る。
+type ItemFilter struct {
+	IDs       []string // Item の ID
+	FileNames []string // ファイル名の一部
+}
+
+// SubscribeItem は、アイテムの通知を登録する。
+//
+// 同じ種類は、1つの接続で1つだけ登録できる。2つ目は ErrAlreadySubscribed になる。
+func (c *Client) SubscribeItem(ctx context.Context, f ItemFilter) (*Subscription[ItemEvent], error) {
+	config := struct {
+		IDs       []string `json:"itemInstanceIDs,omitempty"`
+		FileNames []string `json:"itemFileNames,omitempty"`
+	}(f)
+	return subscribe(ctx, c, "ItemEvent", config, func(b json.RawMessage) (e ItemEvent, ok bool) {
+		var d struct {
+			Type     *string `json:"itemEventType"`
+			ID       *string `json:"itemInstanceID"`
+			FileName string  `json:"itemFileName"`
+			Position struct {
+				X float64 `json:"x"`
+				Y float64 `json:"y"`
+			} `json:"itemPosition"`
+		}
+		if json.Unmarshal(b, &d) != nil || d.Type == nil || d.ID == nil {
+			return e, false
+		}
+		return ItemEvent{*d.Type, *d.ID, d.FileName, Point(d.Position)}, true
+	})
+}
+
+// ModelClickedEvent は、VTube Studio の画面がクリックされたときの通知。
+type ModelClickedEvent struct {
+	ModelLoaded  bool
+	ModelID      string
+	ModelName    string
+	OnModel      bool // モデルの上か
+	Button       int  // 0が左、1が右、2が中
+	Position     Point
+	WindowWidth  int // ピクセル
+	WindowHeight int
+	ArtMeshes    []ArtMeshHit // クリックした位置にあるArtMesh。届いた順
+}
+
+// ArtMeshHit は、クリックした位置にあるArtMesh。
+type ArtMeshHit struct {
+	Order    int         // 重なりの順。0がいちばん前
+	Masked   bool        // 隠されているか。公式文書に、詳しい説明はない
+	Position PinPosition // ItemPin.At にそのまま使える
+}
+
+// SubscribeModelClicked は、クリックの通知を登録する。onlyModel が真なら、モデルの上の
+// クリックだけを受け取る。
+//
+// 同じ種類は、1つの接続で1つだけ登録できる。2つ目は ErrAlreadySubscribed になる。
+func (c *Client) SubscribeModelClicked(ctx context.Context, onlyModel bool) (*Subscription[ModelClickedEvent], error) {
+	config := struct {
+		OnlyModel bool `json:"onlyClicksOnModel"`
+	}{onlyModel}
+	return subscribe(ctx, c, "ModelClickedEvent", config, func(b json.RawMessage) (e ModelClickedEvent, ok bool) {
+		var d struct {
+			ModelLoaded bool   `json:"modelLoaded"`
+			ModelID     string `json:"loadedModelID"`
+			ModelName   string `json:"loadedModelName"`
+			OnModel     *bool  `json:"modelWasClicked"`
+			Button      *int   `json:"mouseButtonID"`
+			Position    struct {
+				X *float64 `json:"x"`
+				Y *float64 `json:"y"`
+			} `json:"clickPosition"`
+			Window struct { // 1920.0 の形で届いても読めるようにする
+				X float64 `json:"x"`
+				Y float64 `json:"y"`
+			} `json:"windowSize"`
+			Hits []struct {
+				Order  int  `json:"artMeshOrder"`
+				Masked bool `json:"isMasked"`
+				Info   struct {
+					ModelID string   `json:"modelID"`
+					ArtMesh *string  `json:"artMeshID"`
+					ID1     *int     `json:"vertexID1"`
+					ID2     *int     `json:"vertexID2"`
+					ID3     *int     `json:"vertexID3"`
+					Weight1 *float64 `json:"vertexWeight1"`
+					Weight2 *float64 `json:"vertexWeight2"`
+					Weight3 *float64 `json:"vertexWeight3"`
+				} `json:"hitInfo"`
+			} `json:"artMeshHits"`
+		}
+		if json.Unmarshal(b, &d) != nil || d.OnModel == nil || d.Button == nil || d.Position.X == nil || d.Position.Y == nil {
+			return e, false
+		}
+		out := ModelClickedEvent{ModelLoaded: d.ModelLoaded, ModelID: d.ModelID, ModelName: d.ModelName, OnModel: *d.OnModel,
+			Button: *d.Button, Position: Point{*d.Position.X, *d.Position.Y}, WindowWidth: int(d.Window.X), WindowHeight: int(d.Window.Y)}
+		for _, h := range d.Hits {
+			i := h.Info
+			if i.ArtMesh == nil || i.ID1 == nil || i.ID2 == nil || i.ID3 == nil || i.Weight1 == nil || i.Weight2 == nil || i.Weight3 == nil {
+				return e, false
+			}
+			out.ArtMeshes = append(out.ArtMeshes, ArtMeshHit{h.Order, h.Masked, PinPosition{ModelID: i.ModelID, ArtMesh: *i.ArtMesh,
+				Vertices: [3]int{*i.ID1, *i.ID2, *i.ID3}, Weights: [3]float64{*i.Weight1, *i.Weight2, *i.Weight3}}})
+		}
+		return out, true
+	})
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image/color"
 )
 
@@ -117,4 +118,54 @@ func (c *Client) TintArtMeshes(ctx context.Context, tint Tint, match ArtMeshMatc
 		return 0, invalidFields("ColorTint")
 	}
 	return *data.Matched, nil
+}
+
+// ArtMeshSelection は、利用者にArtMeshを選んでもらう画面の指定。
+type ArtMeshSelection struct {
+	Count    int      // 選んでもらう数。0なら、1個以上の好きな数
+	Selected []string // 初めから選んでおくArtMeshの名前
+	Text     string   // 一覧の上に出す文。空なら、VTube Studio の文
+	Help     string   // 「?」のボタンで出る説明。空なら、VTube Studio の文
+}
+
+// ArtMeshChoice は、利用者が選んだ結果。
+type ArtMeshChoice struct {
+	Selected []string // 選ばれたArtMeshの名前
+	Rest     []string // 選ばれなかったArtMeshの名前
+}
+
+// SelectArtMeshes は、VTube Studio に画面を出し、今のモデルのArtMeshを利用者に選んでもらう。
+// 利用者が決めるまで戻らない。待っている間も、同じ Client でほかの要求を送れる。
+//
+// 利用者が取り消すと ErrSelectionCanceled、モデルが読み込まれていなければ ErrNoModelLoaded、
+// 別の画面が開いていれば ErrUnavailable、Selected の名前がモデルになければ ErrArtMeshNotFound
+// を含むエラーを返す。ctx を中断するとすぐに戻るが、画面は残る。
+func (c *Client) SelectArtMeshes(ctx context.Context, sel ArtMeshSelection) (ArtMeshChoice, error) {
+	if sel.Count < 0 {
+		return ArtMeshChoice{}, errors.New("vts: ArtMeshSelection: negative Count")
+	}
+	b, err := c.request(ctx, "ArtMeshSelectionRequest", struct {
+		Count    int      `json:"requestedArtMeshCount"`
+		Selected []string `json:"activeArtMeshes,omitempty"`
+		Text     string   `json:"textOverride,omitempty"`
+		Help     string   `json:"helpOverride,omitempty"`
+	}(sel))
+	if err != nil {
+		return ArtMeshChoice{}, err
+	}
+	var data struct {
+		Success  *bool     `json:"success"`
+		Selected *[]string `json:"activeArtMeshes"`
+		Rest     []string  `json:"inactiveArtMeshes"`
+	}
+	if json.Unmarshal(b, &data) != nil || data.Success == nil {
+		return ArtMeshChoice{}, invalidFields("ArtMeshSelection")
+	}
+	if !*data.Success {
+		return ArtMeshChoice{}, fmt.Errorf("vts: ArtMeshSelection: %w", ErrSelectionCanceled)
+	}
+	if data.Selected == nil {
+		return ArtMeshChoice{}, invalidFields("ArtMeshSelection")
+	}
+	return ArtMeshChoice{*data.Selected, data.Rest}, nil
 }

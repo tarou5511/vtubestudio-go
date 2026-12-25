@@ -1,7 +1,7 @@
 # 設計: VTube Studio クライアント
 
 - 版: 0.15
-- 状態: 確認待ち(0.14までは合意済み)
+- 状態: 合意済み(2026-12-26)
 - 対応する要件: 0.9
 
 ## 使う側のコード
@@ -533,9 +533,9 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 
 - **消える、残る(R26.3):** `KeepAfterDisconnect` のゼロ値は「切れたら消す」。`unloadWhenPluginDisconnects` は、省略したときの動きが書かれていないので、いつも送る
 - **確認の画面(R26.5):** `SkipConfirm` のゼロ値は「確かめる」。`ConfirmTimeout` は、公式が秒数で受け取るので、1秒未満を切り上げた整数で送る。0以下なら -1(時間切れなし)
-- **送る前の失敗:** 対象のない `ItemMatch`(R26.8)、空の画像(R26.4)、0個か65個以上の移動、変える項目のない移動、同じIDの繰り返し、-1000以下の値(R27.4)、変える項目のない `ItemControl` と負の値(R28.3)、空の許可の名前(R30.4)、負の `Count`(R31.4)。`ItemLayer` で2つ以上を指定したときも失敗にする(R27.5)。NaNと無限大は、JSONに変えるときに失敗する(R26.10)
+- **送る前の失敗:** 対象のない `ItemMatch`(R26.8)、空の画像(R26.4)、0個か65個以上の移動、変える項目のない移動、同じIDの繰り返し、-1000以下の値(R27.4)、変える項目のない `ItemControl` と負の値(R28.3)、空の許可の名前(R30.4)、負の `Count`(R31.4)。`ItemLayer` で2つ以上を指定したときと、後ろ側に `FullyInFront` を指定したときも失敗にする(R27.5)。NaNと無限大は、JSONに変えるときに失敗する(R26.10)
 - **変えない値(R27.2, R28.2):** 移動では -1000、見た目では -1 を送る。省略したときの動きは、移動では書かれていないため
-- **移動の結果(R27.3):** 応答の `errorID` を `*APIError` に変えて `ItemMoveResult.Err` に入れる。全体のエラーは、失敗したものをまとめたもの(`errors.Join`)で、`errors.Is(err, ErrItemNotFound)` のように、どれかの種類に当たるかを調べられる
+- **移動の結果(R27.3):** 応答の `errorID` を `*APIError` に変えて `ItemMoveResult.Err` に入れる(説明文は届かないので、`Message` は空)。全体のエラーは、失敗したものをまとめたもの(`errors.Join`)で、`errors.Is(err, ErrItemNotFound)` のように、どれかの種類に当たるかを調べられる
 - **必要な項目(R25.4, R26.1, R26.6, R27.6, R29.6, R30.5, R31.5):** `ItemFiles` は一覧と `fileName`。`ItemSlots` は `canLoadItemsRightNow` と `availableSpots`。`LoadItem` は `instanceID` と `fileName`。`UnloadItems` は `unloadedItems`。`MoveItems` は `movedItems` と、その `itemInstanceID`、`success`。`SortItem` は `modelLoaded`。`PinItem` は `isPinned` が `true`、`UnpinItem` は `false`。`RequestPermission` は `grantSuccess`、`Permissions` は `permissions` と `name`。`SelectArtMeshes` は `success` と、成功なら `activeArtMeshes`
 - **利用者の答えを待つ3つ**(`LoadItemImage`、`RequestPermission`、`SelectArtMeshes`)は、`ctx` を中断するとすぐに戻るが、VTube Studioの画面は残る。その後に利用者が答えると、許可や画像の配置は実行されうる。このことを説明に書く。待つ間も、同じ接続の他の要求は止まらない(R2.2)
 - **許可(R30.6):** 9番(許可なし)が返っても、自動で許可を求めない。断られたことは `grantSuccess: false` で届くと見て `ErrPermissionDenied` にする。実機(T52)で `APIError` だと分かれば、その番号を対応付ける

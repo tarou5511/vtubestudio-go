@@ -1,6 +1,8 @@
 package vts
 
 import (
+	"context"
+	"errors"
 	"image/color"
 	"math"
 	"reflect"
@@ -124,6 +126,71 @@ func TestR22_8_NoTintAfterReconnect(t *testing.T) {
 		wantState(t, c, true)
 		if got := w.arrivals(2); !slices.Equal(got, []string{"Authentication"}) {
 			t.Errorf("届いた要求 = %v", got)
+		}
+	})
+}
+
+const selection = `{"success":true,"activeArtMeshes":["D_BROW_00","D_EYE_BALL_03"],"inactiveArtMeshes":["D_EAR_06"]}`
+
+func TestR31_1_R31_2_R31_4_SelectArtMeshes(t *testing.T) {
+	for _, tt := range []struct {
+		selection ArtMeshSelection
+		want      object
+	}{
+		{ArtMeshSelection{Count: 5, Selected: []string{"D_BODY_00", "D_ARM_R_05"}, Text: "This text is shown over the ArtMesh selection list.",
+			Help: "This text is shown when the user presses the ? button."},
+			object{"requestedArtMeshCount": 5.0, "activeArtMeshes": []any{"D_BODY_00", "D_ARM_R_05"},
+				"textOverride": "This text is shown over the ArtMesh selection list.", "helpOverride": "This text is shown when the user presses the ? button."}},
+		{ArtMeshSelection{}, object{"requestedArtMeshCount": 0.0}},
+	} {
+		wantRequest(t, "ArtMeshSelectionRequest", selection, tt.want, func(c *Client) error {
+			got, err := c.SelectArtMeshes(t.Context(), tt.selection)
+			if !reflect.DeepEqual(got, ArtMeshChoice{Selected: []string{"D_BROW_00", "D_EYE_BALL_03"}, Rest: []string{"D_EAR_06"}}) {
+				t.Errorf("got %+v", got)
+			}
+			return err
+		})
+	}
+	notSent(t, func(c *Client) error {
+		_, err := c.SelectArtMeshes(t.Context(), ArtMeshSelection{Count: -1})
+		return err
+	})
+}
+
+func TestR31_3_R31_5_Canceled(t *testing.T) {
+	for _, data := range []string{`{"success":false}`, `{"success":false,"activeArtMeshes":["a"],"inactiveArtMeshes":["b"]}`} {
+		got, err := respond(t, "ArtMeshSelectionResponse", data).SelectArtMeshes(t.Context(), ArtMeshSelection{})
+		if !errors.Is(err, ErrSelectionCanceled) || !reflect.DeepEqual(got, ArtMeshChoice{}) {
+			t.Errorf("%s: got %+v, %v", data, got, err)
+		}
+	}
+	eachResponseField(t, "ArtMeshSelectionResponse", selection, []string{"success", "activeArtMeshes"},
+		func(c *Client) error { _, err := c.SelectArtMeshes(t.Context(), ArtMeshSelection{}); return err })
+}
+
+// 利用者が選んでいる間も、ほかの要求は進み、中断するとすぐに戻る。
+func TestR31_1_WhileSelecting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		w.set(func() {
+			w.reply = func(_ int, _ *websocket.Conn, m message) bool { return m["messageType"] == "ArtMeshSelectionRequest" }
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { _, err := c.SelectArtMeshes(ctx, ArtMeshSelection{}); done <- err }()
+		time.Sleep(time.Hour)
+		if err := c.MoveModel(t.Context(), ModelMove{X: new(0.0)}); err != nil {
+			t.Errorf("選んでいる間の要求: %v", err)
+		}
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		default:
+			t.Error("中断しても戻らない")
 		}
 	})
 }

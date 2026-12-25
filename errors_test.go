@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestR5_2_R5_5_R5_6_R5_7_R5_8_APIErrorKinds(t *testing.T) {
+func TestR5_2_R5_5_R5_6_R5_7_R5_8_R5_9_R5_10_R5_11_APIErrorKinds(t *testing.T) {
 	kinds := map[string]error{
 		"disabled":           ErrAPIDisabled,
 		"not authenticated":  ErrNotAuthenticated,
@@ -28,12 +28,54 @@ func TestR5_2_R5_5_R5_6_R5_7_R5_8_APIErrorKinds(t *testing.T) {
 		"model cooldown":     ErrModelCooldown,
 		"model unavailable":  ErrModelUnavailable,
 		"no such expression": ErrExpressionNotFound,
+		"no such item file":  ErrItemFileNotFound,
+		"too many items":     ErrTooManyItems,
+		"order taken":        ErrItemOrderTaken,
+		"item rejected":      ErrItemRejected,
+		"no such art mesh":   ErrArtMeshNotFound,
+		"not now":            ErrUnavailable,
+		"permission denied":  ErrPermissionDenied,
+		"selection canceled": ErrSelectionCanceled,
 	}
 	tests := []struct {
 		id   int
 		want string // 空なら、どの種類でもない
 	}{
 		{1, "disabled"},
+		{850, "no such item"},
+		{900, "no such item"},
+		{1050, "no such item"},
+		{1250, "no such item"},
+		{1000, "no model loaded"},
+		{1052, "no such model"},
+		{751, "no such item file"},
+		{754, "too many items"},
+		{756, "order taken"},
+		{902, "order taken"},
+		{760, "item rejected"},
+		{1002, "no such art mesh"},
+		{1053, "no such art mesh"},
+		{753, "not now"},
+		{800, "not now"},
+		{903, "not now"},
+		{1001, "not now"},
+		{1101, "not now"},
+		{1255, "not now"},
+		{750, ""},
+		{752, ""},
+		{755, ""},
+		{757, ""},
+		{758, ""},
+		{759, ""},
+		{851, ""},
+		{901, ""},
+		{1003, ""},
+		{1051, ""},
+		{1054, ""},
+		{1100, ""},
+		{1102, ""},
+		{1251, ""},
+		{1254, ""},
 		{250, "no model loaded"},
 		{300, "no model loaded"},
 		{652, "no model loaded"},

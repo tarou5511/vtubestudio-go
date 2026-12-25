@@ -54,15 +54,31 @@ var (
 	ErrModelUnavailable = errors.New("vts: model cannot be changed right now")
 	// ErrExpressionNotFound は、指定した表情が今のモデルにないことを示す(601番、651番)。
 	ErrExpressionNotFound = errors.New("vts: expression not found")
+	// ErrItemFileNotFound は、置こうとしたアイテムのファイルが、PCにない。
+	ErrItemFileNotFound = errors.New("vts: item file not found")
+	// ErrTooManyItems は、置けるアイテムの数を超えている。
+	ErrTooManyItems = errors.New("vts: too many items")
+	// ErrItemOrderTaken は、指定した重なりの順番に、別のアイテムがある。順番の値の誤りでも、
+	// VTube Studio が同じ番号を返すことがある。
+	ErrItemOrderTaken = errors.New("vts: item order is taken")
+	// ErrItemRejected は、置いてよいかの確認で、利用者が画像を断ったか、時間切れになった。
+	ErrItemRejected = errors.New("vts: item image rejected by the user")
+	// ErrArtMeshNotFound は、指定したArtMeshが今のモデルにない。
+	ErrArtMeshNotFound = errors.New("vts: ArtMesh not found")
+	// ErrUnavailable は、設定の画面が開いているなどで、今はできない。時間をおけばできることがある。
+	ErrUnavailable = errors.New("vts: not available right now")
 )
 
 // APIError は、VTube Studio が返したエラー。
 type APIError struct {
 	ID      int    // 公式の ErrorID
-	Message string // VTube Studio の説明文
+	Message string // VTube Studio の説明文。ItemMoveResult では空
 }
 
 func (e *APIError) Error() string {
+	if e.Message == "" { // ItemMoveResult では、番号だけが届く
+		return fmt.Sprintf("VTube Studio error %d", e.ID)
+	}
 	return fmt.Sprintf("VTube Studio error %d: %s", e.ID, e.Message)
 }
 
@@ -94,9 +110,29 @@ var kinds = map[int]error{
 	453: ErrParameterNotFound,  // 値を送るとき
 	500: ErrParameterNotFound,  // 1つだけ調べるとき
 	454: ErrParameterInUse,
+
+	850:  ErrItemNotFound,     // 見た目を変えるとき
+	900:  ErrItemNotFound,     // 動かすとき
+	1050: ErrItemNotFound,     // 固定するとき
+	1250: ErrItemNotFound,     // 並べるとき
+	1000: ErrNoModelLoaded,    // ArtMeshを選んでもらうとき
+	1052: ErrModelNotFound,    // 固定するとき
+	751:  ErrItemFileNotFound, // 置くとき
+	754:  ErrTooManyItems,     // 置くとき
+	756:  ErrItemOrderTaken,   // 置くとき
+	902:  ErrItemOrderTaken,   // 動かすとき
+	760:  ErrItemRejected,     // 置くとき
+	1002: ErrArtMeshNotFound,  // 選んでもらうとき
+	1053: ErrArtMeshNotFound,  // 固定するとき
+	753:  ErrUnavailable,      // アイテムを置くとき
+	800:  ErrUnavailable,      // アイテムを消すとき
+	903:  ErrUnavailable,      // アイテムの順番を変えるとき
+	1001: ErrUnavailable,      // ArtMeshを選んでもらうとき
+	1101: ErrUnavailable,      // 許可を求めるとき
+	1255: ErrUnavailable,      // アイテムを並べるとき
 }
 
-// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5〜R5.8)。
+// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5〜R5.11)。
 func (e *APIError) Is(target error) bool {
 	kind, ok := kinds[e.ID]
 	return ok && target == kind
@@ -113,6 +149,11 @@ var (
 	ErrNoResponse = errors.New("no response from VTube Studio")
 	// ErrAlreadySubscribed は、その種類の通知を、この接続でもう登録していることを示す。
 	ErrAlreadySubscribed = errors.New("already subscribed")
+	// ErrPermissionDenied は、Client.RequestPermission で、利用者が追加の許可を断ったことを示す。
+	// 許可がないのに使ったときは、ErrPermissionRequired になる。
+	ErrPermissionDenied = errors.New("permission denied by the user")
+	// ErrSelectionCanceled は、Client.SelectArtMeshes で、利用者が選ぶのを取り消したことを示す。
+	ErrSelectionCanceled = errors.New("selection canceled by the user")
 	// ErrClosed は、Client.Close で閉じた後であることを示す。
 	ErrClosed = errors.New("client closed")
 )

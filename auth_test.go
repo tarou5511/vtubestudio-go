@@ -30,12 +30,12 @@ var plugin = Plugin{Name: "My Cool Plugin", Developer: "My Name"}
 func exchange(t *testing.T, messageType, data string, fn func(*Client)) message {
 	t.Helper()
 	sent := make(chan message, 1)
-	c := mustDial(t, &Options{URL: rawServer(t, func(c *websocket.Conn) {
+	c := mustDial(t, pipeServer(t, nil, func(c *websocket.Conn) { // 何度もつなぐので、本物のポートは使わない
 		m := read(c)
 		sent <- m
 		reply(c, m.id(), messageType, data)
 		drain(c)
-	})})
+	}))
 	fn(c)
 	return await(t, sent)
 }
