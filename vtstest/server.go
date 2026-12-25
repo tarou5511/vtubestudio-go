@@ -11,7 +11,7 @@
 //	s.Fail("AuthenticationTokenRequest", 50) // 拒否
 //	s.Silence("AuthenticationTokenRequest")  // 返事をしない
 //
-// 公式文書で確かめた動きだけを持つ。名前の長さの検査や、トークンと名前の
+// 公式文書か本物で確かめた動きだけを持つ。名前の長さの検査や、トークンと名前の
 // 組の照合はしない。
 package vtstest
 
@@ -183,8 +183,6 @@ func (s *Server) answer(b []byte, authenticated *bool) (messageType, id string, 
 		return fail(rule.errorID, "Error requested by the test.")
 	}
 	switch r.MessageType {
-	case "":
-		return fail(6, "messageType is missing.")
 	case "APIStateRequest":
 		return "APIStateResponse", r.RequestID, object{
 			"active":                      true,
@@ -197,25 +195,31 @@ func (s *Server) answer(b []byte, authenticated *bool) (messageType, id string, 
 		return "AuthenticationTokenResponse", r.RequestID, object{"authenticationToken": token}
 	case "AuthenticationRequest":
 		var d struct {
-			Token     *string `json:"authenticationToken"`
-			Name      *string `json:"pluginName"`
-			Developer *string `json:"pluginDeveloper"`
+			Token     string `json:"authenticationToken"`
+			Name      string `json:"pluginName"`
+			Developer string `json:"pluginDeveloper"`
 		}
 		json.Unmarshal(r.Data, &d) // 読めない項目は、ないものとして扱う
-		switch {
-		case d.Token == nil:
+		switch {                   // 本物も、空の文字を「ない」と同じに扱う
+		case d.Token == "":
 			return fail(100, "authenticationToken is missing.")
-		case d.Name == nil:
+		case d.Name == "":
 			return fail(101, "pluginName is missing.")
-		case d.Developer == nil:
+		case d.Developer == "":
 			return fail(102, "pluginDeveloper is missing.")
 		}
-		*authenticated = s.tokens[*d.Token]
+		*authenticated = s.tokens[d.Token]
 		reason := "Token valid. The plugin is authenticated for the duration of this session."
 		if !*authenticated {
-			reason = "Token invalid." // 公式に例がないので、仮の文
+			reason = "Authentication request failed because token is invalid or has been revoked by the user."
 		}
 		return "AuthenticationResponse", r.RequestID, object{"authenticated": *authenticated, "reason": reason}
+	}
+	switch {
+	case !*authenticated: // 種類の誤りより先に見る
+		return fail(8, "Current session is not authenticated.")
+	case r.MessageType == "":
+		return fail(6, "messageType is missing.")
 	}
 	return fail(7, "Unknown messageType: "+r.MessageType)
 }

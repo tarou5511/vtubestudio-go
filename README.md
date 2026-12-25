@@ -2,7 +2,7 @@
 
 [VTube Studio](https://denchisoft.com/) の公開APIをGoから使うためのライブラリ(非公式)。
 
-**開発中です。** 今できるのは、接続、状態の確認、認証だけです。実機ではまだ確かめていません。予定は [docs/decisions.md](docs/decisions.md) にあります。
+**開発中です。** 今できるのは、接続、状態の確認、認証だけです。VTube Studio 1.35.10で動くことを確かめました。予定は [docs/decisions.md](docs/decisions.md) にあります。
 
 ## 使い方
 

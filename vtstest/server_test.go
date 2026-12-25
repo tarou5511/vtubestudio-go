@@ -236,17 +236,25 @@ func TestR7_1_InvalidRequests(t *testing.T) {
 		{"JSON", `{`, 2},
 		{"apiName", `{"apiName":"x","apiVersion":"1.0","requestID":"a","messageType":"APIStateRequest"}`, 3},
 		{"apiVersion", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"9","requestID":"a","messageType":"APIStateRequest"}`, 4},
-		{"messageType", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","requestID":"a","messageType":"NoSuchRequest"}`, 7},
-		{"no messageType", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","requestID":"a"}`, 6},
+		{"messageType", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","requestID":"a","messageType":"NoSuchRequest"}`, 8}, // 認証前は、種類より先に認証を見る
+		{"no messageType", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","requestID":"a"}`, 8},
 		{"no token", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","messageType":"AuthenticationRequest","data":{` + plugin + `}}`, 100},
 		{"no name", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","messageType":"AuthenticationRequest","data":{"pluginDeveloper":"a","authenticationToken":"b"}}`, 101},
 		{"no developer", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","messageType":"AuthenticationRequest","data":{"pluginName":"a","authenticationToken":"b"}}`, 102},
+		{"empty token", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","messageType":"AuthenticationRequest","data":{"pluginName":"a","pluginDeveloper":"a","authenticationToken":""}}`, 100},
+		{"empty name", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","messageType":"AuthenticationRequest","data":{"pluginName":"","pluginDeveloper":"a","authenticationToken":"b"}}`, 101},
+		{"empty developer", `{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0","messageType":"AuthenticationRequest","data":{"pluginName":"a","pluginDeveloper":"","authenticationToken":"b"}}`, 102},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			raw(t, c, tt.body)
 			wantError(t, receive(t, c), tt.id)
 		})
 	}
+	if !auth(t, c, getToken(t, c)) {
+		t.Fatal("認証できない")
+	}
+	wantError(t, ask(t, c, "NoSuchRequest", ""), 7)
+	wantError(t, ask(t, c, "", ""), 6)
 }
 
 // 同じ誤りを両方に入れないように、vts を使わない。
