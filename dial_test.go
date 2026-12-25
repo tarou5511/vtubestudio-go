@@ -61,7 +61,7 @@ func TestR1_2_R6_4_ReplacedDefaultTransport(t *testing.T) {
 		return nil, errors.New("replaced")
 	})
 	c := mustDial(t, &Options{URL: rawServer(t, serveEcho)})
-	if c.raw == nil {
+	if c.session.raw == nil {
 		t.Error("下の接続が分からないので、Close を打ち切れない")
 	}
 }
@@ -77,8 +77,8 @@ func TestR1_2_WSS(t *testing.T) {
 	if err := ask(t.Context(), c, 1); err != nil {
 		t.Error(err)
 	}
-	if _, ok := c.raw.(*net.TCPConn); !ok {
-		t.Errorf("下の接続が %T", c.raw)
+	if _, ok := c.session.raw.(*net.TCPConn); !ok {
+		t.Errorf("下の接続が %T", c.session.raw)
 	}
 }
 

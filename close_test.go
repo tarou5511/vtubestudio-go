@@ -73,13 +73,13 @@ func TestR6_8_ReasonWhileSending(t *testing.T) {
 
 // 閉じた接続への書き込みの失敗は、原因として記録しない。
 func TestR6_8_ClosedWriteIsNotCause(t *testing.T) {
-	c := &Client{stop: func() {}, done: make(chan struct{}), secrets: newSecrets()}
+	c := &Client{done: make(chan struct{}), secrets: newSecrets()}
 	defer func() {
 		if recover() != nil || c.Err() != nil {
 			t.Errorf("記録された: %v", c.Err())
 		}
 	}()
-	c.sendFailed(fmt.Errorf("write: %w", net.ErrClosed))
+	newSession(c, nil, nil).sendFailed(fmt.Errorf("write: %w", net.ErrClosed))
 }
 
 // 要求を送っていなくても、切断が分かる。

@@ -242,7 +242,7 @@ func TestR13_8_Q3_ConnectionEnds(t *testing.T) {
 		want error
 	}{
 		{"closed", func(c *Client) { c.Close() }, ErrClosed},
-		{"disconnected", func(c *Client) { c.disconnect("test") }, ErrDisconnected},
+		{"disconnected", func(c *Client) { c.session.disconnect("test") }, ErrDisconnected},
 	} {
 		for _, wait := range []bool{false, true} { // true なら、応答を待っている間に終わる
 			t.Run(tt.name, func(t *testing.T) {
@@ -513,7 +513,7 @@ func TestR13_7_R13_8_StopKeepsCause(t *testing.T) {
 					h := mustHold(t, c, values(1))
 					time.Sleep(tt.at)
 					if tt.want == ErrDisconnected {
-						c.disconnect("test")
+						c.session.disconnect("test")
 					} else {
 						<-rejected
 						for !ended(h) && c.waiting() { // 応答が、待っている要求に渡るまで
@@ -534,5 +534,5 @@ func TestR13_7_R13_8_StopKeepsCause(t *testing.T) {
 func (c *Client) waiting() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.pending) > 0
+	return c.session != nil && len(c.session.pending) > 0
 }

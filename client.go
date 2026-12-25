@@ -15,13 +15,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const (
-	defaultURL     = "ws://localhost:8001"
-	maxMessageSize = 10 << 20         // R2.8
-	pingInterval   = 20 * time.Second // R6.7
-	pongTimeout    = 20 * time.Second // R6.7
-	closeTimeout   = 3 * time.Second  // R6.4 の5秒に余裕を持たせる
-)
+const defaultURL = "ws://localhost:8001"
 
 // Options は、接続の設定。ゼロ値は初期設定を表す。
 type Options struct {
@@ -41,24 +35,16 @@ func (o *Options) url() string {
 // Client は、VTube Studio への1つの接続。複数のgoroutineから同時に使える。
 // 使い終わったら Close を呼ぶ。
 type Client struct {
-	conn    *websocket.Conn
-	raw     net.Conn // conn の下の接続。待たずに切るときに使う
 	secrets secrets
+	open    func(context.Context) (*session, error) // 新しい接続を作る
 
-	// life は接続の寿命。読み書きには、利用者の ctx ではなくこれを使う。
-	// 読み書き中に ctx が中断されると、websocket は接続全体を閉じるため(R2.5)。
-	life context.Context
-	stop context.CancelFunc
-
-	out       chan []byte   // 書く係に渡す要求
 	done      chan struct{} // 切断か終了で閉じる
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 
 	mu      sync.Mutex
-	err     error // 終わった原因。最初の1つだけを残す
-	lastID  uint64
-	pending map[string]chan response
+	err     error    // 終わった原因。最初の1つだけを残す
+	session *session // 今の接続。切れていれば nil
 }
 
 // Dial は、VTube Studio に接続する。opts が nil なら初期設定を使う。
@@ -75,6 +61,19 @@ func Dial(ctx context.Context, opts *Options) (*Client, error) {
 		// 形の違うURLでは、パスワードがどこに入るか分からないので、文に載せない。
 		return nil, errors.New("vts: dial: URL must start with ws:// or wss:// and have a host")
 	}
+	c := &Client{secrets: newSecrets(), done: make(chan struct{})}
+	// 関数に閉じ込める。構造体に置くと、表示したときにURLのパスワードが出る。
+	c.open = func(ctx context.Context) (*session, error) { return c.dial(ctx, u, opts) }
+	s, err := c.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.session = s
+	c.wg.Go(s.run)
+	return c, nil
+}
+
+func (c *Client) dial(ctx context.Context, u *url.URL, opts *Options) (*session, error) {
 	// http.DefaultTransport は差し替えられることがあるので使わない。
 	// 下の接続を受け取れないと、Close を時間内に打ち切れない(R6.4)。
 	tr := &http.Transport{
@@ -99,19 +98,7 @@ func Dial(ctx context.Context, opts *Options) (*Client, error) {
 		raw = t.NetConn() // tls.Conn の Close は、相手が読まないと待つことがある
 	}
 	conn.SetReadLimit(maxMessageSize)
-	c := &Client{
-		conn:    conn,
-		raw:     raw,
-		secrets: newSecrets(),
-		out:     make(chan []byte),
-		done:    make(chan struct{}),
-		pending: make(map[string]chan response),
-	}
-	c.life, c.stop = context.WithCancel(context.Background())
-	c.wg.Go(c.readLoop)
-	c.wg.Go(c.writeLoop)
-	c.wg.Go(c.pingLoop)
-	return c, nil
+	return newSession(c, conn, raw), nil
 }
 
 func dialError(ctx context.Context, u *url.URL, resp *http.Response, err error) error {
@@ -143,15 +130,16 @@ func contextErr(ctx context.Context) error {
 // 相手の返事がなくても5秒以内に戻る。何度呼んでもよく、いつも nil を返す。
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
-		if !c.end(ErrClosed) {
-			return // 先に切れている。片付けは気づいた係が行う
+		c.mu.Lock()
+		s := c.session
+		if s != nil {
+			s.end(ErrClosed)
 		}
-		// websocket の Close には独自の5秒の待ちが複数あり、中断できない。
-		// 下の接続を切ると、どの待ちもすぐに終わる。
-		t := time.AfterFunc(closeTimeout, func() { c.raw.Close() })
-		defer t.Stop()
-		c.conn.Close(websocket.StatusNormalClosure, "")
-		c.stop()
+		c.finish(ErrClosed)
+		c.mu.Unlock()
+		if s != nil { // なければ先に切れている。片付けは気づいた係が行う
+			s.close()
+		}
 	})
 	c.wg.Wait()
 	return nil
@@ -175,79 +163,34 @@ func (c *Client) cause() error {
 	return c.err
 }
 
-// end は、終わった原因を記録して done を閉じる。すでに終わっていれば false を返す。
-func (c *Client) end(cause error) bool {
+// current は、今の接続を返す。なければ、その原因を返す。
+func (c *Client) current() (*session, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
+		return nil, c.err
+	}
+	return c.session, nil
+}
+
+// finish は、終わった原因を記録して done を閉じる。c.mu を持って呼ぶ。
+func (c *Client) finish(cause error) {
+	if c.err == nil {
+		c.err = cause
+		close(c.done)
+	}
+}
+
+// lost は、s が切れたことを記録する。すでに終わっていれば false を返す。
+//
+// 要求の失敗と Client.Err が食い違わないように、Client も同じロックの中で終わらせる。
+func (c *Client) lost(s *session, cause error) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s.err != nil {
 		return false
 	}
-	c.err = cause
-	close(c.done)
+	s.end(cause)
+	c.finish(cause)
 	return true
-}
-
-// disconnect は、終了の手順なしで接続を終わらせる。
-// 利用者のコードが websocket の型に頼らないように、原因は文だけを残す。
-func (c *Client) disconnect(cause string) {
-	if c.end(fmt.Errorf("%w: %s", ErrDisconnected, c.secrets.mask(cause))) {
-		c.stop()
-		c.raw.Close()
-		c.conn.CloseNow()
-	}
-}
-
-func (c *Client) readLoop() {
-	for {
-		_, b, err := c.conn.Read(c.life)
-		if err != nil {
-			c.disconnect(err.Error())
-			return
-		}
-		if !c.deliver(b) {
-			c.disconnect("received invalid JSON")
-			return
-		}
-	}
-}
-
-// sendFailed は、書き込みかpingの失敗を切断として扱う。
-// 接続がもう閉じているだけなら、本当の原因は読む係が知っているので任せる(R6.8)。
-func (c *Client) sendFailed(err error) {
-	if !errors.Is(err, net.ErrClosed) {
-		c.disconnect(err.Error())
-	}
-}
-
-func (c *Client) writeLoop() {
-	for {
-		select {
-		case b := <-c.out:
-			if err := c.conn.Write(c.life, websocket.MessageText, b); err != nil {
-				c.sendFailed(err)
-				return
-			}
-		case <-c.done:
-			return
-		}
-	}
-}
-
-func (c *Client) pingLoop() {
-	t := time.NewTicker(pingInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-t.C:
-			ctx, cancel := context.WithTimeout(c.life, pongTimeout)
-			err := c.conn.Ping(ctx)
-			cancel()
-			if err != nil {
-				c.sendFailed(err)
-				return
-			}
-		case <-c.done:
-			return
-		}
-	}
 }

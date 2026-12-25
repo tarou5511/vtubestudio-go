@@ -187,8 +187,8 @@ func TestR2_5_CancelOneRequest(t *testing.T) {
 		t.Errorf("期限切れ: %v", err)
 	}
 	c.mu.Lock()
-	if len(c.pending) != 1 {
-		t.Errorf("中断の後、待ち行列に%d件ある", len(c.pending))
+	if len(c.session.pending) != 1 {
+		t.Errorf("中断の後、待ち行列に%d件ある", len(c.session.pending))
 	}
 	c.mu.Unlock()
 	close(release)
@@ -207,19 +207,19 @@ func TestR2_5_CancelOneRequest(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.pending) != 0 {
-		t.Errorf("待ち行列に%d件残っている", len(c.pending))
+	if len(c.session.pending) != 0 {
+		t.Errorf("待ち行列に%d件残っている", len(c.session.pending))
 	}
 }
 
 // 同じ要求に応答が2回届いても、読む係は止まらない。
 func TestR2_4_DuplicateResponse(t *testing.T) {
-	c := &Client{pending: map[string]chan response{}}
-	id, _ := c.register()
+	s := newSession(&Client{}, nil, nil)
+	id, _ := s.register()
 	done := make(chan bool, 1)
 	go func() {
-		c.deliver([]byte(`{"requestID":"` + id + `"}`))
-		done <- c.deliver([]byte(`{"requestID":"` + id + `"}`))
+		s.deliver([]byte(`{"requestID":"` + id + `"}`))
+		done <- s.deliver([]byte(`{"requestID":"` + id + `"}`))
 	}()
 	if !await(t, done) {
 		t.Error("読めるJSONが拒まれた")
@@ -228,10 +228,10 @@ func TestR2_4_DuplicateResponse(t *testing.T) {
 
 // 待つ側がいなくなった直後に応答が届いても、読む係は止まらない。
 func TestR2_5_DeliverWithoutReceiver(t *testing.T) {
-	c := &Client{pending: map[string]chan response{}}
-	id, _ := c.register()
+	s := newSession(&Client{}, nil, nil)
+	id, _ := s.register()
 	done := make(chan bool, 1)
-	go func() { done <- c.deliver([]byte(`{"requestID":"` + id + `"}`)) }()
+	go func() { done <- s.deliver([]byte(`{"requestID":"` + id + `"}`)) }()
 	if !await(t, done) {
 		t.Error("読めるJSONが拒まれた")
 	}
