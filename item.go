@@ -266,7 +266,8 @@ type itemUnloadRequest struct {
 }
 
 // UnloadItems は、match に合うアイテムを消し、消したものを返す。1つも消えなくても失敗に
-// しない。返す Item には、ID と FileName だけが入る。
+// しない。返す Item には、ID と FileName だけが入る。設定の画面が開いているなどで今は消せなければ、
+// ErrUnavailable を含むエラーを返す。
 //
 // match に何も指定しなければ、送らずに失敗する。すべてを消すには UnloadAllItems を使う。
 func (c *Client) UnloadItems(ctx context.Context, match ItemMatch) ([]Item, error) {
@@ -278,6 +279,7 @@ func (c *Client) UnloadItems(ctx context.Context, match ItemMatch) ([]Item, erro
 
 // UnloadAllItems は、画面のアイテムをすべて消し、消したものを返す。利用者や他のプラグインが
 // 置いたものも消える。自分が置いたものだけを消すには、UnloadItems で ItemMatch.Own を使う。
+// 今は消せなければ ErrUnavailable を含むエラーを返す。
 func (c *Client) UnloadAllItems(ctx context.Context) ([]Item, error) {
 	return c.unloadItems(ctx, itemUnloadRequest{All: true, AllowOthers: true})
 }

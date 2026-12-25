@@ -223,8 +223,8 @@ func (c *Client) SortItem(ctx context.Context, itemID string, sort ItemSort) (It
 // ItemControl は、アイテムの見た目とアニメーションの変え方。nil の項目は変えない。1つ以上を
 // 指定する。動かない画像では、Brightness と Opacity だけが使える。
 type ItemControl struct {
-	Brightness *float64 // 0〜1
-	Opacity    *float64 // 0〜1
+	Brightness *float64 // 1が元の明るさで、小さいほど暗い。公式に範囲の記載はない
+	Opacity    *float64 // 1が元のままで、小さいほど透ける。公式に範囲の記載はない
 	FrameRate  *float64 // 1秒あたりのコマ数。0.1〜120
 	Frame      *int     // 移るコマ。0から数える
 	Play       *bool    // 真なら再生し、偽なら止める

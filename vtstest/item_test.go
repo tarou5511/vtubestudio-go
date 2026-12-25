@@ -157,10 +157,11 @@ func TestR7_30_Load(t *testing.T) {
 	order(`,"order":30,"failIfOrderTaken":false`, 28) // 上が満杯なら、下を探す
 	order(`,"order":-30,"failIfOrderTaken":true`, -30)
 	wantError(t, ask(t, c, itemLoadType, `"fileName":"hat.png","order":7,"failIfOrderTaken":true`), 756)
+	order(`,"failIfOrderTaken":true`, 4) // 順番を求めていない
 	for _, n := range []string{"0", "31", "-31"} {
 		wantError(t, ask(t, c, itemLoadType, `"fileName":"hat.png","order":`+n), 755)
 	}
-	if got := items(t, c); len(got) != 9 {
+	if got := items(t, c); len(got) != 10 {
 		t.Errorf("失敗したのに置かれた: %d個", len(got))
 	}
 	s.SetItems()
@@ -276,6 +277,20 @@ func TestR7_30_R7_32_Control(t *testing.T) {
 		`,"framerate":-1,"frame":-1,"setAutoStopFrames":true`} {
 		wantError(t, ask(t, c, itemControlType, `"itemInstanceID":"`+hat+`"`+data), 854)
 	}
+}
+
+// GIFとコマのフォルダは、ファイルから置いても操作できる。
+func TestR7_30_ControlLoaded(t *testing.T) {
+	s, c := props(t)
+	s.SetItemFiles(ItemFile{Name: "a.gif", Type: "GIF", FrameCount: 4}, ItemFile{Name: "frames", Type: "AnimationFolder"})
+	gif, folder := put(t, c, `"fileName":"a.gif"`), put(t, c, `"fileName":"frames"`)
+	wantData(t, ask(t, c, itemControlType, `"itemInstanceID":"`+gif+`","frame":2,"setAnimationPlayState":true,"animationPlayState":false`),
+		"ItemAnimationControlResponse", `{"frame":2,"animationPlaying":false}`)
+	if got := items(t, c)[gif]; got["frameCount"] != 4.0 || got["currentFrame"] != 2.0 {
+		t.Errorf("got %v", got)
+	}
+	wantData(t, ask(t, c, itemControlType, `"itemInstanceID":"`+folder+`","setAnimationPlayState":true,"animationPlayState":false`),
+		"ItemAnimationControlResponse", `{"frame":0,"animationPlaying":false}`)
 }
 
 func TestR7_30_R7_32_Pin(t *testing.T) {
@@ -425,6 +440,22 @@ func TestR7_33_Selection(t *testing.T) {
 	want(`"requestedArtMeshCount":2,"activeArtMeshes":["Eye"]`, false, "", `"Hair_1","hair_2","Eye"`)
 	s.AnswerSelection()
 	want(`"requestedArtMeshCount":1`, true, `"Hair_1"`, `"hair_2","Eye"`)
+
+	// 本物では、数が合うまで決定できない。応答せず、次の要求には答える。
+	unanswered := func(data string) {
+		t.Helper()
+		write(t, c, "unanswered", selectionType, data)
+		if a := ask(t, c, currentType, ""); a.MessageType != "CurrentModelResponse" {
+			t.Errorf("%s: 応答した: %+v", data, a)
+		}
+	}
+	unanswered(`"requestedArtMeshCount":4`)
+	s.AnswerSelection("Eye", "Hair_1")
+	unanswered(`"requestedArtMeshCount":1`)
+	unanswered(`"requestedArtMeshCount":3`)
+	want(`"requestedArtMeshCount":0`, true, `"Hair_1","Eye"`, `"hair_2"`)
+	s.AnswerSelection("none")
+	unanswered("")
 	wantError(t, ask(t, c, selectionType, `"activeArtMeshes":["Eye","none"]`), 1002)
 	s.SetModels()
 	wantError(t, ask(t, c, selectionType, ""), 1000)

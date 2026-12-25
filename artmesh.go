@@ -124,8 +124,8 @@ func (c *Client) TintArtMeshes(ctx context.Context, tint Tint, match ArtMeshMatc
 type ArtMeshSelection struct {
 	Count    int      // 選んでもらう数。0なら、1個以上の好きな数
 	Selected []string // 初めから選んでおくArtMeshの名前
-	Text     string   // 一覧の上に出す文。空なら、VTube Studio の文
-	Help     string   // 「?」のボタンで出る説明。空なら、VTube Studio の文
+	Text     string   // 一覧の上に出す文で、4〜1024文字。空か、長さが外れると、VTube Studio の文になる
+	Help     string   // 「?」のボタンで出る説明。長さは Text と同じ
 }
 
 // ArtMeshChoice は、利用者が選んだ結果。
@@ -135,7 +135,8 @@ type ArtMeshChoice struct {
 }
 
 // SelectArtMeshes は、VTube Studio に画面を出し、今のモデルのArtMeshを利用者に選んでもらう。
-// 利用者が決めるまで戻らない。待っている間も、同じ Client でほかの要求を送れる。
+// 利用者が決めるまで戻らない。待っている間も、同じ Client でほかの要求を送れるが、
+// アイテムを消すなど、画面が開いていると ErrUnavailable になるものがある。
 //
 // 利用者が取り消すと ErrSelectionCanceled、モデルが読み込まれていなければ ErrNoModelLoaded、
 // 別の画面が開いていれば ErrUnavailable、Selected の名前がモデルになければ ErrArtMeshNotFound

@@ -38,9 +38,12 @@
 //   - 通知の設定の検査と絞り込み。ホットキーの実行などで、自動で通知を送ること
 //   - 置いた画像の確認の画面と、画像の検査。確認では、置くと答えたことにする。断る場合は
 //     Fail で ItemLoadRequest に760番を返させる
-//   - アイテムの位置、大きさ、角度、明るさ、動き方、なめらかさの範囲の検査。位置と大きさは、
-//     一覧の応答に入らないので、ItemRequests で調べる
-//   - ファイルから置いたアイテムのアニメーション。コマの数があるのは、SetItems で置いたものだけ
+//   - アイテムの位置、大きさ、角度、明るさ、動き方、なめらかさ、コマの番号、固定の位置の検査。
+//     本物では失敗するか範囲に収められる値も、受け付ける。位置と大きさは、一覧の応答に
+//     入らないので、ItemRequests で調べる
+//   - 一覧の、IDとファイル名での絞り込み
+//   - 挟む先に「完全に前」か「完全に後ろ」を指定したときと、Live2D以外の後ろ側を指定したときの、
+//     挟む先があったか。本物が返す値は未確認で、このサーバーは、あったと答える
 //   - モデルを変えたときに、固定したアイテムが外れること
 //   - ほかのプラグインとの取り合い。必要なら Fail で352番、402番、454番を返させる
 package vtstest
@@ -299,9 +302,12 @@ func (s *Server) answer(c *websocket.Conn, b []byte, plugin *string) (messageTyp
 		}
 		return "EventSubscriptionResponse", r.RequestID, data
 	}
-	data, errorID, message := s.answerScene(c, *plugin, r.MessageType, r.Data)
+	o, errorID, message := s.answerScene(c, *plugin, r.MessageType, r.Data)
 	if errorID != 0 {
 		return fail(errorID, message)
 	}
-	return strings.TrimSuffix(r.MessageType, "Request") + "Response", r.RequestID, data
+	if o == nil { // data は any なので、入れてからでは nil と比べられない
+		return "", "", nil
+	}
+	return strings.TrimSuffix(r.MessageType, "Request") + "Response", r.RequestID, o
 }

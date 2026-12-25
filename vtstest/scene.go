@@ -41,7 +41,7 @@ type Item struct {
 	Locked        bool
 	Smoothing     float64
 	FrameRate     float64
-	FrameCount    int // コマの数。0ならアニメーションではないとみなし、一覧では -1 になる
+	FrameCount    int // コマの数。Type がGIFかAnimationFolderでなければ、一覧では -1 になる
 	Frame         int // 今のコマ
 	Pinned        bool
 	PinnedModelID string
@@ -104,6 +104,7 @@ func (s *Server) Triggered() []Trigger {
 }
 
 // answerScene は、認証が必要な要求への応答を作る。失敗なら errorID を返す。
+// どちらもなければ、応答しない。
 // c と plugin は、要求した接続と、プラグインの名前。
 // s.mu を持って呼ぶ。
 func (s *Server) answerScene(c *websocket.Conn, plugin, messageType string, data json.RawMessage) (o object, errorID int, message string) {

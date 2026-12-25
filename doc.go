@@ -27,8 +27,8 @@
 //
 // [Client.LoadItem] でPCのファイルを、[Client.LoadItemImage] で画像のデータを置き、返された [Item] の
 // ID を [Client.MoveItems] や [Client.PinItem] に渡す。置いたアイテムは、接続が切れると消える。
-// [ItemOptions] の KeepAfterDisconnect を真にすると残る。[Client.UnloadItems] は、指定しなければ、
-// 自分が置いたものだけを消す。
+// [ItemOptions] の KeepAfterDisconnect を真にすると残る。[Client.UnloadItems] は、
+// [ItemMatch] の IncludeOthers を真にしなければ、自分が置いたものだけを消す。
 //
 // 利用者が画面で答える [Client.LoadItemImage]、[Client.RequestPermission]、[Client.SelectArtMeshes] は、
 // 答えるまで戻らない。ctx を中断しても、画面は残る。

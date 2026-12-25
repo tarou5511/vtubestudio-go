@@ -264,7 +264,8 @@ type ItemEvent struct {
 	Position Point // Added では、置く位置に動く前の 0, 0 になる
 }
 
-// ItemFilter は、受け取るアイテムの通知の絞り込み。ゼロ値なら、すべて受け取る。
+// ItemFilter は、受け取るアイテムの通知の絞り込み。IDs と FileNames のどれか1つに合えば
+// 受け取る。ゼロ値なら、すべて受け取る。
 type ItemFilter struct {
 	IDs       []string // Item の ID
 	FileNames []string // ファイル名の一部

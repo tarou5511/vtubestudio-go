@@ -23,11 +23,13 @@ var (
 	// ErrTokenPending は、別の許可の画面が開いたままであることを示す(51番)。
 	ErrTokenPending = errors.New("vts: another token request is waiting for the user")
 	// ErrModelNotFound は、指定したIDのモデルか、指定したファイル名のLive2Dアイテムが
-	// ないことを示す(150番、152番)。
+	// ないことを示す(150番、152番)。アイテムの固定では、指定したモデルが、今読み込まれている
+	// モデルではないことを示す(1052番)。
 	ErrModelNotFound = errors.New("vts: model not found")
 	// ErrHotkeyQueueFull は、実行を待つホットキーが多すぎることを示す(200番)。
 	ErrHotkeyQueueFull = errors.New("vts: hotkey queue is full")
-	// ErrNoModelLoaded は、モデルが読み込まれていないことを示す(201番、250番、300番、652番)。
+	// ErrNoModelLoaded は、モデルが読み込まれていないことを示す(201番、250番、300番、652番、
+	// 1000番)。
 	ErrNoModelLoaded = errors.New("vts: no model is loaded")
 	// ErrHotkeyNotFound は、指定したホットキーが対象にないことを示す(202番)。
 	ErrHotkeyNotFound = errors.New("vts: hotkey not found")
@@ -35,7 +37,8 @@ var (
 	ErrHotkeyCooldown = errors.New("vts: hotkey is on cooldown")
 	// ErrHotkeyUnavailable は、設定の画面が開いているなどで、今は実行できないことを示す(205番)。
 	ErrHotkeyUnavailable = errors.New("vts: hotkey cannot be triggered right now")
-	// ErrItemNotFound は、指定したアイテムが画面にないことを示す(207番)。
+	// ErrItemNotFound は、指定したアイテムが画面にないことを示す(207番、850番、900番、1050番、
+	// 1250番)。
 	ErrItemNotFound = errors.New("vts: item not found")
 	// ErrHotkeyUnsupported は、アイテムでは使えない種類のホットキーであることを示す(208番)。
 	ErrHotkeyUnsupported = errors.New("vts: hotkey type is not supported by items")
@@ -54,18 +57,19 @@ var (
 	ErrModelUnavailable = errors.New("vts: model cannot be changed right now")
 	// ErrExpressionNotFound は、指定した表情が今のモデルにないことを示す(601番、651番)。
 	ErrExpressionNotFound = errors.New("vts: expression not found")
-	// ErrItemFileNotFound は、置こうとしたアイテムのファイルが、PCにない。
+	// ErrItemFileNotFound は、置こうとしたアイテムのファイルが、PCにない(751番)。
 	ErrItemFileNotFound = errors.New("vts: item file not found")
-	// ErrTooManyItems は、置けるアイテムの数を超えている。
+	// ErrTooManyItems は、置けるアイテムの数を超えている(754番)。
 	ErrTooManyItems = errors.New("vts: too many items")
-	// ErrItemOrderTaken は、指定した重なりの順番に、別のアイテムがある。順番の値の誤りでも、
+	// ErrItemOrderTaken は、指定した重なりの順番に、別のアイテムがある(756番、902番)。順番の値の誤りでも、
 	// VTube Studio が同じ番号を返すことがある。
 	ErrItemOrderTaken = errors.New("vts: item order is taken")
-	// ErrItemRejected は、置いてよいかの確認で、利用者が画像を断ったか、時間切れになった。
+	// ErrItemRejected は、置いてよいかの確認で、利用者が画像を断ったか、時間切れになった(760番)。
 	ErrItemRejected = errors.New("vts: item image rejected by the user")
-	// ErrArtMeshNotFound は、指定したArtMeshが今のモデルにない。
+	// ErrArtMeshNotFound は、指定したArtMeshが今のモデルにない(1002番、1053番)。
 	ErrArtMeshNotFound = errors.New("vts: ArtMesh not found")
-	// ErrUnavailable は、設定の画面が開いているなどで、今はできない。時間をおけばできることがある。
+	// ErrUnavailable は、設定の画面が開いているなどで、今はできない(753番、800番、903番、
+	// 1001番、1101番、1255番)。時間をおけばできることがある。
 	ErrUnavailable = errors.New("vts: not available right now")
 )
 

@@ -18,6 +18,8 @@ import (
 type ItemFile struct {
 	Name string
 	Type string // Live2D、PNG、JPG、GIF、AnimationFolder など
+
+	FrameCount int // 置いたときのコマの数。GIFとAnimationFolderで使う
 }
 
 // ItemRequest は、受け付けた、アイテムを変える要求。
@@ -73,6 +75,9 @@ func (s *Server) AnswerPermission(grant bool) {
 
 // AnswerSelection は、ArtMeshの選択を求められたときに選ぶ名前を決める。今のモデルにない名前は
 // 選ばれない。何も渡さなければ、初めと同じく、モデルの先頭から必要な数を選ぶ。
+//
+// 選んだ数が、求められた数(0以下なら1個以上)と合わなければ、応答しない。本物では、合うまで
+// 決定できないため。
 func (s *Server) AnswerSelection(names ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,6 +105,8 @@ func (s *Server) item(id string) *placed {
 	return nil
 }
 
+func (it placed) animated() bool { return it.Type == "GIF" || it.Type == "AnimationFolder" }
+
 func (s *Server) orderTaken(order int) bool {
 	return slices.ContainsFunc(s.items, func(it placed) bool { return it.Order == order })
 }
@@ -123,9 +130,9 @@ func (s *Server) listItems(data json.RawMessage) (object, int, string) {
 		if !d.InScene {
 			break
 		}
-		if it.FrameCount == 0 { // 実機では、アニメーションでなければ -1
+		if !it.animated() { // 実機の値
 			it.FrameCount, it.Frame = -1, -1
-			if it.Type == "PNG" || it.Type == "JPG" {
+			if it.Type != "Live2D" {
 				it.FrameRate = -1
 			}
 		}
@@ -214,14 +221,14 @@ func (s *Server) loadItem(c *websocket.Conn, plugin string, data json.RawMessage
 		}
 	}
 	if s.orderTaken(order) {
-		if d.Fail {
+		if d.Fail && d.Order != nil { // 順番の指定がないときの、本物の動きは未確認
 			return nil, 756, "Order is already taken."
 		}
 		if order = s.nextOrder(order); order == 0 {
 			return nil, 754, "Scene is full."
 		}
 	}
-	it := placed{owner: plugin, Item: Item{ID: newItemID(), FileName: file.Name, Type: file.Type, Order: order,
+	it := placed{owner: plugin, Item: Item{ID: newItemID(), FileName: file.Name, Type: file.Type, FrameCount: file.FrameCount, Order: order,
 		Smoothing: d.Smoothing, Censored: d.Censored, Flipped: d.Flipped, Locked: d.Locked}}
 	if d.Unload {
 		it.conn = c
@@ -323,7 +330,7 @@ func (s *Server) controlItem(data json.RawMessage) (object, int, string) {
 		return nil, 850, "Item not found."
 	case it.Type == "Live2D":
 		return nil, 851, "Live2D items are not supported."
-	case it.FrameCount == 0:
+	case !it.animated():
 		if d.FrameRate >= 0 || d.Frame >= 0 || d.SetStops || d.SetPlay {
 			return nil, 854, "Images do not support animations."
 		}
@@ -433,6 +440,7 @@ func (s *Server) permission(plugin string, data json.RawMessage) (object, int, s
 	return object{"grantSuccess": s.granted[plugin+"\x00"+d.Name], "requestedPermission": d.Name, "permissions": list}, 0, ""
 }
 
+// selectArtMeshes は、利用者が決定できない答えなら、nil を返す。
 func (s *Server) selectArtMeshes(data json.RawMessage) (object, int, string) {
 	var d struct {
 		Count    int      `json:"requestedArtMeshCount"`
@@ -463,6 +471,9 @@ func (s *Server) selectArtMeshes(data json.RawMessage) (object, int, string) {
 		} else {
 			inactive = append(inactive, name)
 		}
+	}
+	if !s.canceling && (len(active) == 0 || d.Count > 0 && len(active) != d.Count) {
+		return nil, 0, "" // 決定できないまま、画面が開いている
 	}
 	return object{"success": !s.canceling, "activeArtMeshes": active, "inactiveArtMeshes": inactive}, 0, ""
 }
