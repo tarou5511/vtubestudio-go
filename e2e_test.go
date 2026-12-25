@@ -2,7 +2,10 @@ package vts_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"image/color"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -568,5 +571,230 @@ func TestR16_1_R16_5_R17_1_R17_2_R17_3_R18_4_R18_6_R18_7_E2E_PopupReconnect(t *t
 		if err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// 準備: 表情のあるモデルを読み込み、別のモデルも使えるようにし、設定の画面を閉じておく。
+// 色、表情、位置、モデルを変え、最後に始めた時の状態に戻す。
+func TestR17_7_R17_10_R17_12_R19_1_R19_4_R20_1_R21_1_R21_6_R22_4_R23_1_R23_4_R24_1_E2E_PopupModel(t *testing.T) {
+	e2eStart(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	c := e2eDial(t)
+	if _, err := c.Login(ctx, vts.Plugin{Name: "許可してください", Developer: "vts E2E"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := c.CurrentModel(ctx)
+	ok(err)
+	if !first.Loaded || first.ID == "" || first.Parameters == 0 || first.ArtMeshes == 0 || first.TextureSize == 0 || first.Live2DFile == "" {
+		t.Fatalf("今のモデル = %+v", first)
+	}
+	expressions, err := c.ExpressionDetails(ctx)
+	ok(err)
+	loads, err := c.SubscribeModelLoaded(ctx)
+	ok(err)
+	// load は、切り替えて、読み込みが終わるのを待つ。
+	load := func(ctx context.Context, id string) error {
+		time.Sleep(2500 * time.Millisecond) // 前の切り替えから2秒空ける
+		if got, err := c.LoadModel(ctx, id); err != nil || got != id {
+			t.Errorf("LoadModel = %q, %v", got, err)
+			return err
+		}
+		for {
+			select {
+			case e, ok := <-loads.Events():
+				if !ok {
+					return loads.Err()
+				}
+				if e.Loaded && e.ModelID == id {
+					return nil
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+	t.Cleanup(func() { // 途中で失敗しても、始めた時の状態に戻す
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if m, err := c.CurrentModel(ctx); err != nil || m.ID != first.ID {
+			if err := load(ctx, first.ID); err != nil {
+				t.Errorf("元のモデルに戻せない: %v", err)
+			}
+		}
+		p := first.Position
+		if err := c.MoveModel(ctx, vts.ModelMove{X: &p.X, Y: &p.Y, Rotation: &p.Rotation, Size: &p.Size}); err != nil {
+			t.Errorf("元の位置に戻せない: %v", err)
+		}
+		for _, e := range expressions.Expressions {
+			if now, err := c.Expression(ctx, e.File); err != nil {
+				t.Error(err)
+			} else if now.Active != e.Active {
+				if err := c.SetExpression(ctx, vts.ExpressionChange{File: e.File, Active: e.Active}); err != nil {
+					t.Errorf("元の表情に戻せない: %v", err)
+				}
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+		m, err := c.CurrentModel(ctx)
+		if err != nil || m.ID != first.ID || !near(m.Position, first.Position) {
+			t.Errorf("元に戻っていない: %+v, %v", m, err)
+		}
+	})
+
+	// 通知。
+	moves, err := c.SubscribeModelMoved(ctx)
+	ok(err)
+	if e := e2eReceive(ctx, t, moves); e.ModelID != first.ID || !near(e.Position, first.Position) {
+		t.Errorf("登録した直後の位置 = %+v", e)
+	}
+	animations, err := c.SubscribeModelAnimation(ctx, vts.AnimationFilter{})
+	ok(err)
+	outlines, err := c.SubscribeModelOutline(ctx, false)
+	ok(err)
+	if e := e2eReceive(ctx, t, outlines); e.ModelID != first.ID || len(e.Points) < 3 || e.WindowWidth <= 0 || e.WindowHeight <= 0 {
+		t.Errorf("輪郭 = %+v", e)
+	}
+	ok(outlines.Unsubscribe(ctx))
+	cubism, err := c.SubscribeCubismEditor(ctx)
+	ok(err)
+	t.Logf("Cubism Editor: %+v", e2eReceive(ctx, t, cubism))
+	_, err = c.SubscribeTrackingStatus(ctx)
+	ok(err)
+	_, err = c.SubscribeBackgroundChanged(ctx)
+	ok(err)
+	_, err = c.SubscribeModelConfigChanged(ctx)
+	ok(err)
+	_, err = c.SubscribePostProcessing(ctx)
+	ok(err)
+	test, err := c.SubscribeRaw(ctx, "TestEvent", json.RawMessage(`{"testMessageForEvent":"hello"}`))
+	ok(err)
+	if b := e2eReceive(ctx, t, test); !strings.Contains(string(b), `"hello"`) {
+		t.Errorf("試験用の通知 = %s", b)
+	}
+
+	// 今の値。
+	stats, err := c.Statistics(ctx)
+	ok(err)
+	if stats.Uptime <= 0 || stats.Version == "" || stats.WindowWidth <= 0 || stats.WindowHeight <= 0 || stats.ConnectedPlugins < 1 {
+		t.Errorf("動作の情報 = %+v", stats)
+	}
+	b, err := c.Request(ctx, "StatisticsRequest", nil)
+	ok(err)
+	if !strings.Contains(string(b), stats.Version) {
+		t.Errorf("名前を指定した要求の応答 = %s", b)
+	}
+	folders, err := c.Folders(ctx)
+	ok(err)
+	lighting, err := c.SceneLighting(ctx)
+	ok(err)
+	face, err := c.FaceFound(ctx)
+	ok(err)
+	t.Logf("フォルダ: %+v\n光の色: %+v\n顔: %v", folders, lighting, face)
+	if p, err := c.Parameter(ctx, "FaceAngleX"); err != nil || p.Name != "FaceAngleX" || p.Min >= p.Max {
+		t.Errorf("パラメータ = %+v, %v", p, err)
+	}
+	if _, err := c.Parameter(ctx, "NoSuchParameter"); !errors.Is(err, vts.ErrParameterNotFound) {
+		t.Errorf("ないパラメータ: %v", err)
+	}
+	live2D, err := c.Live2DParameters(ctx)
+	ok(err)
+	if live2D.ModelID != first.ID || len(live2D.Parameters) != first.Parameters {
+		t.Errorf("Live2Dパラメータ%d個、%d個のはず", len(live2D.Parameters), first.Parameters)
+	}
+
+	// 表情。
+	for _, e := range expressions.Expressions {
+		if e.Active {
+			continue
+		}
+		for _, active := range []bool{true, false} {
+			ok(c.SetExpression(ctx, vts.ExpressionChange{File: e.File, Active: active, Fade: new(200 * time.Millisecond)}))
+			time.Sleep(500 * time.Millisecond)
+			if now, err := c.Expression(ctx, e.File); err != nil || now.Active != active {
+				t.Errorf("%v にした後の表情 = %+v, %v", active, now, err)
+			}
+		}
+		break
+	}
+	if len(expressions.Expressions) == 0 {
+		t.Error("表情がない")
+	}
+	if err := c.SetExpression(ctx, vts.ExpressionChange{File: "NoSuch.exp3.json"}); !errors.Is(err, vts.ErrExpressionNotFound) {
+		t.Errorf("ない表情: %v", err)
+	}
+
+	// 移動。
+	want := first.Position
+	want.X += 0.1
+	ok(c.MoveModel(ctx, vts.ModelMove{X: new(0.1), Relative: true, Duration: 300 * time.Millisecond}))
+	for e := e2eReceive(ctx, t, moves); !near(e.Position, want); e = e2eReceive(ctx, t, moves) {
+	}
+	ok(c.MoveModel(ctx, vts.ModelMove{X: &first.Position.X}))
+
+	// 色。
+	meshes, err := c.ArtMeshes(ctx)
+	ok(err)
+	if !meshes.ModelLoaded || len(meshes.Names) != first.ArtMeshes {
+		t.Errorf("ArtMesh%d個、%d個のはず", len(meshes.Names), first.ArtMeshes)
+	}
+	for _, tint := range []color.NRGBA{{R: 255, G: 120, B: 120, A: 255}, {R: 255, G: 255, B: 255, A: 255}} {
+		if n, err := c.TintArtMeshes(ctx, vts.Tint{Color: tint}, vts.ArtMeshMatch{All: true}); err != nil || n != first.ArtMeshes {
+			t.Errorf("色を付けたArtMesh = %d, %v", n, err)
+		}
+		time.Sleep(time.Second)
+	}
+
+	// 待機中のアニメーションの、開始か終了を待つ。
+	if e := e2eReceive(ctx, t, animations); e.Type == "" || e.Name == "" {
+		t.Errorf("アニメーション = %+v", e)
+	}
+
+	// 切り替え。
+	models, err := c.Models(ctx)
+	ok(err)
+	for _, m := range models {
+		if m.ID == first.ID {
+			continue
+		}
+		ok(load(ctx, m.ID))
+		if _, err := c.LoadModel(ctx, first.ID); !errors.Is(err, vts.ErrModelCooldown) {
+			t.Errorf("2秒空けない切り替え: %v", err)
+		}
+		if now, err := c.CurrentModel(ctx); err != nil || now.ID != m.ID {
+			t.Errorf("切り替えた後のモデル = %+v, %v", now, err)
+		}
+		ok(load(ctx, first.ID))
+		return
+	}
+	t.Error("別のモデルがない")
+}
+
+// near は、位置が、ほぼ同じかを返す。角度は、360度の違いを同じとみなす。
+func near(a, b vts.ModelPosition) bool {
+	turn := math.Mod(math.Abs(a.Rotation-b.Rotation), 360)
+	return math.Abs(a.X-b.X) < 0.001 && math.Abs(a.Y-b.Y) < 0.001 && math.Abs(a.Size-b.Size) < 0.01 && min(turn, 360-turn) < 0.1
+}
+
+// e2eReceive は、通知を1つ受け取る。30秒届かなければ失敗にする。
+func e2eReceive[E any](ctx context.Context, t *testing.T, s *vts.Subscription[E]) E {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	select {
+	case e, ok := <-s.Events():
+		if !ok {
+			t.Fatalf("登録が終わった: %v", s.Err())
+		}
+		return e
+	case <-ctx.Done():
+		t.Fatal("通知が届かない")
+		panic("unreachable")
 	}
 }
