@@ -153,17 +153,24 @@
 - `ItemSortRequest` は、アイテムをモデルの部品の間に挟む。`frontOn`、`backOn`、`setSplitPoint`、`setFrontOrder`、`setBackOrder`(`Unchanged`、`UseArtMeshID`、`UseSpecialID`)と、それぞれの値。後ろ側と分ける位置は、Live2Dのアイテムだけに効く。挟む先のArtMeshがなくても成功し、応答の `loadedModelHadRequestedFrontLayer` と `loadedModelHadRequestedBackLayer` で分かる
 - `ItemPinRequest` は、アイテムを今のモデルに固定する。`pin` が `false` なら外す。`vertexPinType` は `Center`、`Random`、`Provided`(頂点3つと、合わせて1になる割合3つ)。`angleRelativeTo` は `RelativeToWorld`、`RelativeToCurrentItemRotation`、`RelativeToModel`、`RelativeToPinPosition`。`sizeRelativeTo` は `RelativeToWorld`(0〜1)、`RelativeToCurrentItemSize`(-1〜1を足す)。`artMeshID` が空なら、部品はでたらめに選ばれる
 - 番号: 750 ファイル名なし、751 ファイルが見つからない、753 今は置けない、754 満杯、755 順番の誤り、756 順番が埋まっている、757 値の誤り、758 画像の誤り、759 確認の画面が多すぎる、760 利用者が断った、800 今は消せない、850〜854 見た目とアニメーション(850 見つからない)、900 見つからない、901 動き方の誤り、902 順番が埋まっているか誤り、903 今は順番を変えられない、1050 見つからない、1051 角度か大きさの種類の誤り、1052 モデルが違う、1053 ArtMeshがない、1054 位置の誤り、1250 見つからない、1251〜1254 挟み方の誤り、1255 今は変えられない
-- 未確認: `ItemLoadRequest` で省略した項目の値。切れてからアイテムが消えるまでの時間。置いたプラグインが違うアイテムを、`allowUnloadingItemsLoadedByUserOrOtherPlugins` が `false` のまま指定したときの応答
+- 空いている順番は、公式の例では -30〜30 から、埋まっているものと0を除いたもの。`order` が埋まっていると、上の順番から先に、空いている所を探す
+- 実機(2026-12-26、T52): 画像を、ファイル名とデータだけを指定して置くと、位置は中央(0, 0)、順番は空いていた1、反転、隠す効果、動かせない設定はなし、なめらかさは0になった。`unloadWhenPluginDisconnects` を省略すると、切れても残った
+- 実機: `unloadWhenPluginDisconnects` が `true` のアイテムは、切れてから0.1〜0.2秒で消えた。`false` のものは残った
+- 実機: 別のプラグインが置いたアイテムを、`allowUnloadingItemsLoadedByUserOrOtherPlugins` が `false` のままIDで指定すると、失敗にならず、消した一覧が空になった
+- 実機: 置いた画像の `fileName` は `api_temp_item_77a75832_vts-survey.png` の形。同じ画像を同じ名前で3回置くと、3回とも同じ名前になった。種類は `PNG` で、`framerate`、`frameCount`、`currentFrame` はどれも -1
+- 実機: ないIDの番号は、見た目 850、移動 900、固定を外す 1050、挟む 1250。移動では、残りのアイテムは動いた
+- 実機: ArtMeshを選ぶ画面が開いている間は、アイテムを消す要求が800番になった
+- 未確認: `size` を省略したときの大きさ(一覧に入らない)
 
 ## 追加の許可
 
 確認元の `Permissions/README.md`(`master` の版、確認日: 2026-12-26)。
 
 - `PermissionRequest` の `requestedPermission` に名前を入れると、許可の画面が出る。すでに許可されていれば、画面を出さずにすぐ応答する。空なら、一覧だけを返す
-- 許可は `LoadCustomImagesAsItems`(画像のデータをアイテムとして置く)と `ControlNDISettings`(NDIの設定を変える)の2種類
+- 許可は `LoadCustomImagesAsItems`(画像のデータをアイテムとして置く)と `ControlNDISettings`(NDIの設定を変える)の2種類。実機の1.35.10の一覧には、`LoadCustomImagesAsItems` だけがあった
 - 応答は `grantSuccess`、`requestedPermission`、`permissions`(すべての許可の `name` と `granted`)
 - 番号: 1100 知らない許可、1101 今は求められない(設定の画面が開いている)、1102 許可のファイルの問題
-- 未確認: 利用者が断ったときの応答(`grantSuccess: false` か、`APIError` か)
+- 実機(2026-12-26、T52): 利用者が断ると、`APIError` ではなく `grantSuccess: false` が返る。断った後でも、もう一度求めると画面が出る。一覧だけを求めたときの `grantSuccess` は、いつも `false`
 
 ## ArtMeshを選んでもらう画面
 
@@ -173,6 +180,7 @@
 - 応答は `success`(取り消すと `false`)、`activeArtMeshes`(選んだもの)、`inactiveArtMeshes`(残り)
 - 番号: 1000 モデルなし、1001 ほかの画面が開いている、1002 初めから選んでおくArtMeshがない、1003 初めから選んでおくものが多すぎる
 - 画面をAPIから閉じる方法は書かれていない
+- 実機(2026-12-26、T52): 取り消すと `success: false` で、`activeArtMeshes` は空、`inactiveArtMeshes` はすべてのArtMeshになった。画面が開いている間の2つ目の要求は、すぐに1001番になった
 
 ## パラメータの送信
 
@@ -252,9 +260,11 @@
 | `ItemEvent` | `itemInstanceIDs`、`itemFileNames`(一部を含めば一致。両方あれば、どちらかに合うもの) | `itemEventType`、`itemInstanceID`、`itemFileName`、`itemPosition` |
 | `ModelClickedEvent` | `onlyClicksOnModel` | `modelLoaded`、`loadedModelID`、`loadedModelName`、`modelWasClicked`、`mouseButtonID`(0 左、1 右、2 中)、`clickPosition`、`windowSize`、`clickedArtMeshCount`、`artMeshHits`(`artMeshOrder`(0が一番手前)、`isMasked`、`hitInfo`) |
 
-- `ItemEvent` の種類は、公式の説明では `Added`、`Removed`、`DroppedPinned`、`DroppedUnpinned`、`Clicked`、`Locked`、`Unlocked` だが、公式の例では `ItemClicked` になっている。どちらが届くかは未確認
+- `ItemEvent` の種類は、公式の説明では `Added`、`Removed`、`DroppedPinned`、`DroppedUnpinned`、`Clicked`、`Locked`、`Unlocked` だが、公式の例では `ItemClicked` になっている。実機(2026-12-26、T52)で届いたのは `Clicked`。`Added`、`Removed`、`DroppedPinned`、`DroppedUnpinned` も説明のとおりだった
 - `hitInfo` は `ItemPinRequest` の `pinInfo` と同じ形で、そのまま固定する位置に使える。`angle` と `size` は、今は意味がない
-- 未確認: `onlyClicksOnModel` を省略したときの動き
+- 実機: APIで置く、消す、固定する、外す、切れて消えるときも `ItemEvent` が届く。`Added` の位置は、指定した位置ではなく 0, 0 だった
+- 実機: `onlyClicksOnModel` を省略すると、モデルの外のクリックも届いた。アイテムをクリックすると、`ModelClickedEvent`(アイテムの後ろがモデルでなければ `modelWasClicked: false`)と `ItemEvent` の両方が届いた
+- 未確認: `Locked` と `Unlocked` が届く場面
 - ホットキーの通知は、APIからの実行でも、Live2Dアイテムのホットキーでも届く。どのアイテムかを示すIDはない
 - 実機: 認証前の登録は8番になる
 - 実機(2026-12-26): `eventName` は大文字と小文字を区別しない(`testevent` で登録でき、応答と通知は `TestEvent` になる)。要求の `messageType` は区別し、違うと7番になる。`ParameterValueRequest` の `name` は区別しない

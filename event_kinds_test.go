@@ -63,9 +63,9 @@ var eventKinds = []kind{
 	{"Live2DCubismEditorConnectedEvent", `{"tryingToConnect":true,"connected":true,"shouldSendParameters":false}`,
 		CubismEditorEvent{Connecting: true, Connected: true}, []string{"tryingToConnect", "connected", "shouldSendParameters"},
 		receiver((*Client).SubscribeCubismEditor)},
-	{"ItemEvent", `{"itemEventType":"ItemClicked","itemInstanceID":"3dcfc2456ac94a37bad369ec1875a15b","itemFileName":"my_item.png",
+	{"ItemEvent", `{"itemEventType":"Clicked","itemInstanceID":"3dcfc2456ac94a37bad369ec1875a15b","itemFileName":"my_item.png",
 		"itemPosition":{"x":-0.34229445457458496,"y":0.515410304069519}}`,
-		ItemEvent{Type: "ItemClicked", ItemID: "3dcfc2456ac94a37bad369ec1875a15b", FileName: "my_item.png",
+		ItemEvent{Type: "Clicked", ItemID: "3dcfc2456ac94a37bad369ec1875a15b", FileName: "my_item.png",
 			Position: Point{-0.34229445457458496, 0.515410304069519}},
 		[]string{"itemEventType", "itemInstanceID"},
 		receiver(func(c *Client, ctx context.Context) (*Subscription[ItemEvent], error) {

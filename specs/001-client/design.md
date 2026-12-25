@@ -538,7 +538,7 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 - **移動の結果(R27.3):** 応答の `errorID` を `*APIError` に変えて `ItemMoveResult.Err` に入れる(説明文は届かないので、`Message` は空)。全体のエラーは、失敗したものをまとめたもの(`errors.Join`)で、`errors.Is(err, ErrItemNotFound)` のように、どれかの種類に当たるかを調べられる
 - **必要な項目(R25.4, R26.1, R26.6, R27.6, R29.6, R30.5, R31.5):** `ItemFiles` は一覧と `fileName`。`ItemSlots` は `canLoadItemsRightNow` と `availableSpots`。`LoadItem` は `instanceID` と `fileName`。`UnloadItems` は `unloadedItems`。`MoveItems` は `movedItems` と、その `itemInstanceID`、`success`。`SortItem` は `modelLoaded`。`PinItem` は `isPinned` が `true`、`UnpinItem` は `false`。`RequestPermission` は `grantSuccess`、`Permissions` は `permissions` と `name`。`SelectArtMeshes` は `success` と、成功なら `activeArtMeshes`
 - **利用者の答えを待つ3つ**(`LoadItemImage`、`RequestPermission`、`SelectArtMeshes`)は、`ctx` を中断するとすぐに戻るが、VTube Studioの画面は残る。その後に利用者が答えると、許可や画像の配置は実行されうる。このことを説明に書く。待つ間も、同じ接続の他の要求は止まらない(R2.2)
-- **許可(R30.6):** 9番(許可なし)が返っても、自動で許可を求めない。断られたことは `grantSuccess: false` で届くと見て `ErrPermissionDenied` にする。実機(T52)で `APIError` だと分かれば、その番号を対応付ける
+- **許可(R30.6):** 9番(許可なし)が返っても、自動で許可を求めない。断られると `grantSuccess: false` が届くので(T52の実機)、`ErrPermissionDenied` にする
 - **画像の大きさ:** 5MBの画像は、Base64で約6.7MBになる。書く係は1本なので、送り終わるまで他の要求は待つ。手元のパソコンの中の通信なので、分けて送ることはしない
 - **クリックから固定(R29.3):** 通知の `hitInfo` を `PinPosition` に変えるので、そのまま `ItemPin.At` に渡せる。`hitInfo` の `angle` と `size` は、公式が「今は意味がない」としているので渡さない
 - **必要な項目が欠けた通知(R17.20)** は、今までの種類と同じ流れで、その登録だけを終わらせる

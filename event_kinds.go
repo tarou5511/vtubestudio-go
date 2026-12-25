@@ -253,10 +253,15 @@ func (c *Client) SubscribeCubismEditor(ctx context.Context) (*Subscription[Cubis
 
 // ItemEvent は、アイテムが置かれた、消された、クリックされたなどの通知。
 type ItemEvent struct {
-	Type     string // 何が起きたか。VTube Studio から届いた文字のまま
+	// Type は、何が起きたか。VTube Studio から届いた文字のまま。
+	//   - Added、Removed: 置かれた、消された
+	//   - DroppedPinned、DroppedUnpinned: モデルに固定された、固定されずに置き直された
+	//   - Clicked: クリックされた
+	//   - Locked、Unlocked: 動かせなくなった、動かせるようになった
+	Type     string
 	ItemID   string // Item の ID
 	FileName string
-	Position Point
+	Position Point // Added では、置く位置に動く前の 0, 0 になる
 }
 
 // ItemFilter は、受け取るアイテムの通知の絞り込み。ゼロ値なら、すべて受け取る。

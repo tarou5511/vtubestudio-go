@@ -19,7 +19,7 @@ type Item struct {
 	Flipped       bool    // 左右を反転しているか
 	Locked        bool    // 利用者が動かせない設定か
 	Smoothing     float64 // 動きのなめらかさ。0〜1
-	FrameRate     float64 // 1秒あたりのコマ数。アニメーションでなければ0
+	FrameRate     float64 // 1秒あたりのコマ数。アニメーションでなければ、0か -1
 	FrameCount    int     // コマの数。アニメーションでなければ -1
 	Frame         int     // 今のコマ。アニメーションでなければ -1
 	Pinned        bool    // モデルに固定しているか
