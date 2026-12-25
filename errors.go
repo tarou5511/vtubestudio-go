@@ -91,6 +91,7 @@ var (
 	// ErrUnexpectedResponse は、応答の種類や項目が、公式の決まりと違うことを示す。
 	ErrUnexpectedResponse = errors.New("unexpected response")
 	// ErrDisconnected は、接続が切れたことを示す。使い続けるには Dial からやり直す。
+	// Options.Reconnect が真なら、Client.Done が閉じるまでは、つながるのを待てばよい。
 	ErrDisconnected = errors.New("disconnected")
 	// ErrNoResponse は、ライブラリが自分で送った要求に、VTube Studio が応答しないことを示す。
 	// 利用者が ctx を渡す要求では使わない。

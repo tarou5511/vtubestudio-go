@@ -343,7 +343,7 @@ func TestR18_5_Q1_InvalidToken(t *testing.T) {
 		_, reqErr := c.APIState(t.Context())
 		_, subErr := c.SubscribeTest(t.Context(), "")
 		for name, err := range map[string]error{"Client": c.Err(), "通知": sub.Err(), "Hold": h.Err(), "要求": reqErr, "登録": subErr} {
-			if ae, ok := errors.AsType[*AuthError](err); !ok || ae.Reason != "[token] is revoked" {
+			if ae, ok := errors.AsType[*AuthError](err); !ok || ae.Reason != "[token] is revoked" || !errors.Is(err, ErrDisconnected) {
 				t.Errorf("%s: %v", name, err)
 			}
 		}
@@ -444,6 +444,8 @@ func TestR18_11_Q3_CloseWhileReconnecting(t *testing.T) {
 					t.Errorf("Err = %v, %v, %v", c.Err(), sub.Err(), h.Err())
 				}
 				time.Sleep(time.Hour)
+				wantState(t, c, false)
+				wantNoState(t, c)
 				w.set(func() {
 					if len(w.dials) != tt.dials {
 						t.Errorf("つなごうとした時間 = %v", w.dials)
@@ -753,6 +755,25 @@ func TestR18_4_R18_11_EndsBeforeSwap(t *testing.T) {
 	})
 }
 
+// 解除に応答がなくても、つながったことを10秒以内に知らせる。
+func TestR18_6_R18_10_UnansweredUnsubscribe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		sub := mustSubscribe(t, c)
+		w.cut()
+		wantState(t, c, false)
+		sub.r.busy <- struct{}{} // つながった瞬間に、解除が先に送られた
+		time.Sleep(10900 * ms)
+		wantNoState(t, c)
+		time.Sleep(200 * ms)
+		wantState(t, c, true)
+		if sub.Err() != nil {
+			t.Error(sub.Err())
+		}
+		<-sub.r.busy
+	})
+}
+
 // 応答を待っている登録は、つなぎ直しの側では送らない。
 func TestR18_6_PendingSubscription(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -783,6 +804,169 @@ func TestR18_6_UnsubscribedBeforeResume(t *testing.T) {
 		<-sub.r.busy
 		if got := w.arrivals(1); len(got) != 1 {
 			t.Errorf("届いた要求 = %v", got)
+		}
+	})
+}
+
+// 解除が登録し直しを待つ間に、登録し直しが拒否された。解除が終わるまで場所を空けない。
+func TestR18_6_RejectedWhileUnsubscribing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		sub := mustSubscribe(t, c)
+		w.set(func() {
+			w.reply = func(_ int, c *websocket.Conn, m message) bool {
+				if m["data"].(object)["subscribe"] == true {
+					time.Sleep(time.Second)
+					reply(c, m.id(), "APIError", `{"errorID":950,"message":"m"}`)
+					return true
+				}
+				time.Sleep(time.Second)
+				return false
+			}
+		})
+		w.cut()
+		time.Sleep(1500 * ms)
+		go sub.Unsubscribe(t.Context())
+		time.Sleep(1000 * ms) // 拒否は届いた。解除の応答を待っている
+		ctx, cancel := context.WithTimeout(t.Context(), 100*ms)
+		defer cancel()
+		if _, err := c.SubscribeTest(ctx, ""); !errors.Is(err, ErrAlreadySubscribed) {
+			t.Error(err)
+		}
+		time.Sleep(time.Minute)
+	})
+}
+
+// 登録し直せなかったとき、残っている通知は読める。
+func TestR18_6_RemainingEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		sub := mustSubscribe(t, c)
+		reply(w.conn, "e", "TestEvent", testEvent(1))
+		w.set(func() {
+			w.reply = func(_ int, c *websocket.Conn, m message) bool {
+				reply(c, m.id(), "APIError", `{"errorID":950,"message":"m"}`)
+				return true
+			}
+		})
+		w.cut()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		wantEvents(t, sub, true, 1)
+	})
+}
+
+// Close の後に、変化を知らせない。
+func TestR18_11_NoStateAfterClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := startWorld(t)
+		c.Close()
+		wantNoState(t, c)
+	})
+}
+
+// 切れた原因が、変化と、切れている間の失敗に入る。2回目は2回目の原因。
+func TestR18_9_R18_10_Reason(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		for _, reason := range []string{"first", "second"} {
+			w.set(func() { go w.conn.Close(websocket.StatusGoingAway, reason) })
+			synctest.Wait()
+			s := <-c.StateChanges()
+			if !strings.Contains(s.Err.Error(), reason) {
+				t.Errorf("変化: %v", s.Err)
+			}
+			if err := c.InjectParameters(t.Context(), values(1)); !strings.Contains(err.Error(), reason) {
+				t.Errorf("要求: %v", err)
+			}
+			time.Sleep(2 * time.Second)
+			wantState(t, c, true)
+		}
+	})
+}
+
+// 登録し直しは同時に行う。
+func TestR18_6_Together(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		mustSubscribe(t, c)
+		if _, err := c.SubscribeModelLoaded(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		w.set(func() { w.reply = func(int, *websocket.Conn, message) bool { return true } })
+		w.cut()
+		time.Sleep(11100 * ms)
+		wantState(t, c, false)
+		wantState(t, c, true)
+	})
+}
+
+// 解除の応答を待つ間に Close。
+func TestR16_9_CloseWhileUnsubscribing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		sub := mustSubscribe(t, c)
+		w.set(func() { w.reply = func(int, *websocket.Conn, message) bool { return true } })
+		done := make(chan error, 1)
+		go func() { done <- sub.Unsubscribe(t.Context()) }()
+		synctest.Wait()
+		c.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// 形の違う通知で終わった登録の応答待ちが、後の登録の場所を空けない。
+func TestR16_8_StaleResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		w.set(func() {
+			n := 0
+			w.reply = func(_ int, c *websocket.Conn, m message) bool {
+				if n++; n == 1 {
+					reply(c, "e", "TestEvent", `{}`)
+					go func() { time.Sleep(time.Second); reply(c, m.id(), "EventSubscriptionResponse", accept1) }()
+					return true
+				}
+				return false
+			}
+		})
+		go c.SubscribeTest(t.Context(), "")
+		synctest.Wait()
+		sub := mustSubscribe(t, c)
+		time.Sleep(2 * time.Second)
+		reply(w.conn, "e", "TestEvent", testEvent(5))
+		synctest.Wait()
+		wantEvents(t, sub, false, 5)
+	})
+}
+
+// 登録し直しの応答を待つ間に解除を中断したら、それが終わるまで同じ種類を登録できない。
+// 古い設定が後から届いて、新しい設定を上書きしないように。
+func TestR18_6_AbandonedUnsubscribe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		sub := mustSubscribe(t, c)
+		w.set(func() {
+			w.reply = func(int, *websocket.Conn, message) bool {
+				time.Sleep(3 * time.Second)
+				return false
+			}
+		})
+		w.cut()
+		time.Sleep(2 * time.Second)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := sub.Unsubscribe(ctx); !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+		if _, err := c.SubscribeTest(t.Context(), ""); !errors.Is(err, ErrAlreadySubscribed) {
+			t.Errorf("登録し直しの途中の登録: %v", err)
+		}
+		time.Sleep(3 * time.Second)
+		if _, err := c.SubscribeTest(t.Context(), ""); err != nil {
+			t.Errorf("登録し直しが終わった後の登録: %v", err)
 		}
 	})
 }

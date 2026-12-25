@@ -139,8 +139,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if s.refusing {
 		s.mu.Unlock()
-		http.Error(w, "refused by the test", http.StatusServiceUnavailable)
-		return
+		panic(http.ErrAbortHandler) // 動いていないときと同じく、返事をせずに切る
 	}
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {

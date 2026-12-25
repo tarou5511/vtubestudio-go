@@ -44,7 +44,7 @@ func (s *Server) Emit(eventName string, data any) {
 }
 
 // Refuse は、真なら新しい接続を受け付けないようにし、偽なら元に戻す。
-// 今ある接続は切れない。VTube Studio が動いていない状態は、Disconnect と
+// 返事をせずに切るので、利用者には相手がいないのと同じ失敗になる。今ある接続は切れない。VTube Studio が動いていない状態は、Disconnect と
 // 合わせて作る。
 func (s *Server) Refuse(refuse bool) {
 	s.mu.Lock()

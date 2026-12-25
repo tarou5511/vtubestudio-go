@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -130,8 +129,8 @@ func TestR7_21_Refuse(t *testing.T) {
 	for range 2 {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		if c, resp, err := websocket.Dial(ctx, s.URL, nil); err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
-			t.Errorf("受け付けた: %v, %v, %v", c, resp, err)
+		if c, resp, err := websocket.Dial(ctx, s.URL, nil); err == nil || resp != nil {
+			t.Errorf("受け付けたか、返事をした: %v, %v, %v", c, resp, err)
 		}
 	}
 	quiet(t, c) // 今ある接続は切れない

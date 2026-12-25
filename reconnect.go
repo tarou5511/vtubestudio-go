@@ -97,7 +97,8 @@ func (c *Client) tryConnect() *session {
 
 	c.mu.Lock()
 	if e, ok := errors.AsType[*AuthError](err); ok {
-		c.finish(e) // 新しいトークンは求めない(R18.5)
+		// 新しいトークンは求めない(R18.5)。以後の要求は「切断」でもある(R6.2)。
+		c.finish(fmt.Errorf("%w: %w", ErrDisconnected, e))
 	}
 	ok := err == nil && c.err == nil && s.err == nil
 	if ok {
@@ -134,38 +135,49 @@ func (c *Client) resume(s *session) {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.session == s {
+	if c.session == s && c.err == nil {
 		c.announce(true, nil)
 	}
 }
 
 // resume は、登録を s でやり直す。途中で切れたら、次の接続でやり直す。
 func (r *registration) resume(s *session) {
+	ctx, cancel := context.WithTimeout(context.Background(), resumeTimeout)
+	defer cancel()
 	select {
 	case r.busy <- struct{}{}:
-		defer func() { <-r.busy }()
+	case <-ctx.Done(): // 解除に応答がない。登録はもう終わっている
+		return
 	case <-s.done:
 		return
 	}
+	err := r.resend(ctx, s)
+
 	c := r.c
 	c.mu.Lock()
-	ended := r.ended
-	c.mu.Unlock()
-	if ended {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), resumeTimeout)
-	defer cancel()
-	_, err := s.request(ctx, subscribeType, subscribeRequest{r.name, true, r.config})
-	if errors.Is(err, context.DeadlineExceeded) {
-		err = subscribeError(ErrNoResponse)
-	}
-	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err != nil && s.err == nil && !r.ended {
+	<-r.busy
+	switch {
+	case r.abandoned:
+		r.release()
+	case err != nil && s.err == nil && !r.ended:
 		r.end(err, false)
 		r.release()
 	}
+}
+
+func (r *registration) resend(ctx context.Context, s *session) error {
+	r.c.mu.Lock()
+	ended := r.ended
+	r.c.mu.Unlock()
+	if ended {
+		return nil
+	}
+	_, err := s.request(ctx, subscribeType, subscribeRequest{r.name, true, r.config})
+	if errors.Is(err, context.DeadlineExceeded) {
+		return subscribeError(ErrNoResponse)
+	}
+	return err
 }
 
 // awaitSession は、今の接続ができるまで待つ。

@@ -188,7 +188,7 @@ func (h *Hold) Stop() {
 func (h *Hold) Done() <-chan struct{} { return h.done }
 
 // Err は、保つことが終わった原因を返す。続いている間と、Stop で終わったときは nil。
-// 接続が終わったときは ErrDisconnected か ErrClosed を含む。
+// 接続が終わったときは ErrDisconnected か ErrClosed、応答が5秒ないときは ErrNoResponse を含む。
 func (h *Hold) Err() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

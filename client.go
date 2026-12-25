@@ -23,7 +23,8 @@ type Options struct {
 	URL string
 
 	// Reconnect が真なら、接続が切れたとき、1秒後に、その後は失敗から5秒ごとに、
-	// Close まで上限なくつなぎ直す。詳しくはパッケージの説明を見る。
+	// 回数の上限なくつなぎ直す。Close を呼ぶか、トークンが無効になっていたときに
+	// やめる。詳しくはパッケージの説明を見る。
 	Reconnect bool
 
 	httpClient *http.Client // テストで通信を差し替える
@@ -37,8 +38,7 @@ func (o *Options) url() string {
 }
 
 // Client は、VTube Studio への接続。複数のgoroutineから同時に使える。
-// 使い終わったら Close を呼ぶ。Options.Reconnect が真なら、Close を呼ぶまで、
-// 切れてもつなぎ直し続ける。
+// 使い終わったら Close を呼ぶ。Options.Reconnect が真なら、切れてもつなぎ直す。
 type Client struct {
 	secrets secrets
 	open    func(context.Context) (*session, error) // 新しい接続を作る
@@ -183,7 +183,8 @@ func (c *Client) Done() <-chan struct{} { return c.done }
 
 // Err は、接続が終わった原因を返す。接続中は nil。
 // 切れたときは ErrDisconnected、Close で閉じたときは ErrClosed を含む。
-// つなぎ直しの間は nil。トークンが無効でつなぎ直しをやめたときは *AuthError を含む。
+// つなぎ直しの間は nil。トークンが無効でつなぎ直しをやめたときは、
+// ErrDisconnected と *AuthError の両方を含む。
 func (c *Client) Err() error {
 	if err := c.cause(); err != nil {
 		return fmt.Errorf("vts: %w", err)

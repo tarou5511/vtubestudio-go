@@ -74,10 +74,11 @@ type registration struct {
 	busy chan struct{} // この登録の要求を1つずつ行う(容量1)
 
 	// 以下は c.mu で守る。deliver と finish も、c.mu を持って呼ぶ。
-	session *session // 最初に登録が受け付けられた接続。まだなら nil
-	ended   bool
-	err     error // 終わった原因。Unsubscribe なら nil
-	dropped int
+	session   *session // 最初に登録が受け付けられた接続。まだなら nil
+	ended     bool
+	abandoned bool  // 登録し直しの途中で、解除を中断したか
+	err       error // 終わった原因。Unsubscribe なら nil
+	dropped   int
 }
 
 // SubscribeModelLoaded は、モデルの読み込みと取り外しの通知を登録する。
@@ -298,20 +299,31 @@ func (r *registration) unsubscribe(ctx context.Context) error {
 	if ended {
 		return nil
 	}
-	defer func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		r.release()
-	}()
 	select {
 	case r.busy <- struct{}{}:
-		defer func() { <-r.busy }()
 	case <-ctx.Done():
+		r.abandon()
 		return subscribeError(ctx.Err())
 	}
 	_, err := c.request(ctx, subscribeType, subscribeRequest{Name: r.name})
+	c.mu.Lock()
+	<-r.busy
+	r.release()
+	c.mu.Unlock()
 	if errors.Is(err, ErrDisconnected) || errors.Is(err, ErrClosed) {
 		return nil // 切れれば、VTube Studio の側の登録も消える
 	}
 	return err
+}
+
+// abandon は、登録し直しを待たずに解除をやめる。登録し直しが続いていれば、
+// 古い設定が後から届かないように、その終わりに場所を空ける。
+func (r *registration) abandon() {
+	r.c.mu.Lock()
+	defer r.c.mu.Unlock()
+	if len(r.busy) > 0 {
+		r.abandoned = true
+	} else {
+		r.release()
+	}
 }

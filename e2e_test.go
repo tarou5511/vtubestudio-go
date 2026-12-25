@@ -351,3 +351,222 @@ func TestR12_1_R13_2_R13_3_R13_6_R14_1_R14_3_R15_1_E2E_PopupParameters(t *testin
 		t.Error("消したのに一覧に残っている")
 	}
 }
+
+// 準備: アニメーションのホットキーがあるモデルを読み込んでおく(標準の Akari でよい)。
+// 許可の後、次の順に操作する。
+//
+//  1. 別のモデルに切り替え、元のモデルに戻す
+//  2. VTube Studio を終了し、もう一度起動する
+//
+// 待つ時間が長いので、-timeout 15m を付ける。
+func TestR16_1_R16_5_R17_1_R17_2_R17_3_R18_4_R18_6_R18_7_E2E_PopupReconnect(t *testing.T) {
+	e2eStart(t)
+	const name = "vtsE2EHold"
+	ctx, cancel := context.WithTimeout(t.Context(), 13*time.Minute)
+	defer cancel()
+	c, err := vts.Dial(ctx, &vts.Options{Reconnect: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	if _, err := c.Login(ctx, vts.Plugin{Name: "許可してください", Developer: "vts E2E"}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	tests, err := c.SubscribeTest(ctx, "vts E2E")
+	if err != nil {
+		t.Fatal(err)
+	}
+	models, err := c.SubscribeModelLoaded(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hotkeys, err := c.SubscribeHotkeyTriggered(ctx, vts.HotkeyFilter{Type: "TriggerAnimation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 毎秒の通知は読み続けて、最後の1つだけを残す。
+	latest := make(chan vts.TestEvent, 1)
+	go func() {
+		for e := range tests.Events() {
+			select {
+			case <-latest:
+			default:
+			}
+			latest <- e
+		}
+		close(latest)
+	}()
+	nextTest := func() vts.TestEvent {
+		t.Helper()
+		select {
+		case <-latest: // たまっていた古いもの
+		default:
+		}
+		select {
+		case e, ok := <-latest:
+			if !ok || e.Message != "vts E2E" {
+				t.Fatalf("試験用の通知 = %+v(続いている: %v), %v", e, ok, tests.Err())
+			}
+			return e
+		case <-time.After(5 * time.Second):
+			t.Fatal("試験用の通知が5秒届かない")
+			panic("unreachable")
+		}
+	}
+	trigger := func() {
+		t.Helper()
+		list, err := c.Hotkeys(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range list.Hotkeys {
+			if h.Type != "TriggerAnimation" {
+				continue
+			}
+			if _, err := c.TriggerHotkey(ctx, h.ID); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case e := <-hotkeys.Events():
+				if e.ID != h.ID || e.Name != h.Name || e.Type != h.Type || !e.ByAPI || e.ModelID != list.ModelID || e.IsItem {
+					t.Errorf("ホットキーの通知 = %+v、%+v のはず", e, h)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("ホットキーの通知が5秒届かない", hotkeys.Err())
+			}
+			return
+		}
+		t.Errorf("%s に、アニメーションのホットキーがない", list.ModelName)
+	}
+	hold := func(v float64) vts.Injection {
+		return vts.Injection{Values: []vts.ParameterValue{{Name: name, Value: v}}}
+	}
+	wantHeld := func(when string, want float64) {
+		t.Helper()
+		list, err := c.Parameters(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range list.Custom {
+			if p.Name == name {
+				if p.Value != want {
+					t.Errorf("%s: 値 = %v、%v のはず", when, p.Value, want)
+				}
+				return
+			}
+		}
+		t.Errorf("%s: %s がない", when, name)
+	}
+
+	a, b := nextTest(), nextTest()
+	if b.Counter <= a.Counter {
+		t.Errorf("数が増えない: %d、%d", a.Counter, b.Counter)
+	}
+	trigger()
+
+	if err := c.CreateParameter(ctx, vts.CustomParameter{Name: name, Explanation: "test", Max: 100, Default: 10}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { // Close より先に動く
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := c.DeleteParameter(ctx, name); err != nil {
+			t.Errorf("%s を消せない: %v", name, err)
+		}
+	})
+	h, err := c.HoldParameters(ctx, hold(40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	wantHeld("切れる前", 40)
+
+	t.Log("操作1: 別のモデルに切り替え、元のモデルに戻す")
+	unloaded, loaded := 0, 0
+	for unloaded < 2 || loaded < 2 {
+		select {
+		case e, ok := <-models.Events():
+			if !ok {
+				t.Fatal("モデルの通知が終わった", models.Err())
+			}
+			if e.ModelID == "" {
+				t.Errorf("モデルのIDがない: %+v", e)
+			}
+			t.Logf("モデル: %s、読み込み %v", e.ModelName, e.Loaded)
+			if e.Loaded {
+				loaded++
+			} else {
+				unloaded++
+			}
+		case s := <-c.StateChanges():
+			t.Fatalf("モデルを切り替える前に切れた: %+v", s)
+		case <-ctx.Done():
+			t.Fatal("モデルが切り替わらない")
+		}
+	}
+
+	t.Log("操作2: VTube Studio を終了し、もう一度起動する")
+	wait := func(connected bool) {
+		t.Helper()
+		select {
+		case s := <-c.StateChanges():
+			if s.Connected != connected || !connected && !errors.Is(s.Err, vts.ErrDisconnected) {
+				t.Fatalf("変化 = %+v、つながった = %v のはず", s, connected)
+			}
+		case <-c.Done():
+			t.Fatal(c.Err())
+		case <-ctx.Done():
+			t.Fatalf("つながった = %v にならない", connected)
+		}
+	}
+	wait(false)
+	start := time.Now()
+	if _, err := c.APIState(ctx); !errors.Is(err, vts.ErrDisconnected) {
+		t.Errorf("切れている間の要求: %v", err)
+	}
+	if err := h.Set(hold(60)); err != nil {
+		t.Errorf("切れている間に値を変える: %v", err)
+	}
+	wait(true)
+	t.Logf("%v後につながった", time.Since(start).Round(time.Second))
+
+	e2eAuthenticated(t, c, true)
+	t.Logf("試験用の通知の数: 前は%d、起動し直した後は%d", b.Counter, nextTest().Counter)
+	time.Sleep(1500 * time.Millisecond)
+	if err := h.Err(); err != nil {
+		t.Errorf("値を保つことが終わった: %v", err)
+	}
+	wantHeld("つなぎ直した後", 60)
+	h.Stop()
+
+	// 起動の途中なら、モデルの読み込みを待つ。
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+		list, err := c.Hotkeys(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if list.ModelLoaded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("起動の後、モデルが読み込まれない")
+		}
+	}
+	trigger()
+
+	// 解除した通知は届かず、他の通知は続く。
+	if err := tests.Unsubscribe(ctx); err != nil {
+		t.Error(err)
+	}
+	if err := tests.Err(); err != nil {
+		t.Error(err)
+	}
+	trigger()
+	for _, err := range []error{models.Err(), hotkeys.Err(), models.Unsubscribe(ctx), hotkeys.Unsubscribe(ctx)} {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+}
