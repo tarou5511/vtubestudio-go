@@ -39,6 +39,14 @@ var (
 	ErrItemNotFound = errors.New("vts: item not found")
 	// ErrHotkeyUnsupported は、アイテムでは使えない種類のホットキーであることを示す(208番)。
 	ErrHotkeyUnsupported = errors.New("vts: hotkey type is not supported by items")
+	// ErrParameterNotFound は、指定したパラメータがないことを示す(401番、453番)。
+	// モデルのLive2Dパラメータを指定したときも、これになる。
+	ErrParameterNotFound = errors.New("vts: parameter not found")
+	// ErrParameterOwned は、ほかのプラグインが作ったパラメータなので、作ることも消すことも
+	// できないことを示す(352番、402番)。
+	ErrParameterOwned = errors.New("vts: parameter was created by another plugin")
+	// ErrParameterInUse は、ほかのプラグインが操作しているパラメータであることを示す(454番)。
+	ErrParameterInUse = errors.New("vts: parameter is controlled by another plugin")
 )
 
 // APIError は、VTube Studio が返したエラー。
@@ -66,6 +74,11 @@ var kinds = map[int]error{
 	205: ErrHotkeyUnavailable,
 	207: ErrItemNotFound,
 	208: ErrHotkeyUnsupported,
+	352: ErrParameterOwned,    // 作るとき
+	402: ErrParameterOwned,    // 消すとき
+	401: ErrParameterNotFound, // 消すとき
+	453: ErrParameterNotFound, // 値を送るとき
+	454: ErrParameterInUse,
 }
 
 // Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5)。

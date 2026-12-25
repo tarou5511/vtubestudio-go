@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestR5_2_R5_5_APIErrorKinds(t *testing.T) {
+func TestR5_2_R5_5_R5_6_APIErrorKinds(t *testing.T) {
 	kinds := map[string]error{
 		"disabled":          ErrAPIDisabled,
 		"not authenticated": ErrNotAuthenticated,
@@ -22,6 +22,9 @@ func TestR5_2_R5_5_APIErrorKinds(t *testing.T) {
 		"unavailable":       ErrHotkeyUnavailable,
 		"no such item":      ErrItemNotFound,
 		"unsupported":       ErrHotkeyUnsupported,
+		"no such parameter": ErrParameterNotFound,
+		"parameter owned":   ErrParameterOwned,
+		"parameter in use":  ErrParameterInUse,
 	}
 	tests := []struct {
 		id   int
@@ -41,6 +44,14 @@ func TestR5_2_R5_5_APIErrorKinds(t *testing.T) {
 		{205, "unavailable"},
 		{207, "no such item"},
 		{208, "unsupported"},
+		{453, "no such parameter"},
+		{401, "no such parameter"},
+		{352, "parameter owned"},
+		{402, "parameter owned"},
+		{454, "parameter in use"},
+		{351, ""},
+		{403, ""},
+		{455, ""},
 		{151, ""},
 		{153, ""},
 		{204, ""},
