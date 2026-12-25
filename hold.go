@@ -34,8 +34,13 @@ type Hold struct {
 // 送り直しに失敗したときと、接続が終わったときは、保つことをやめる。Hold.Done と
 // Hold.Err で分かる。ほかの Hold は続く。
 //
-// 1つの接続で、いくつでも同時に保てる。ただし、同じパラメータを重ねて保つと、
-// どちらの値もそのまま送るので、値が定まらない。
+// 応答を待つ間は送り直さない。VTube Studio が応答しなくなると、接続が切れるまで
+// 値が戻っていることに気づけない。
+//
+// Injection.Add も保てる。送り直しても、足した値は積み重ならない。
+//
+// 1つの接続で、いくつでも同時に保てる。ただし、同じパラメータを置き換える値を
+// 重ねて保つと、後に送ったほうになるので、値が定まらない。
 func (c *Client) HoldParameters(ctx context.Context, in Injection) (*Hold, error) {
 	data, err := in.encode()
 	if err != nil {
@@ -76,16 +81,22 @@ func (h *Hold) run(timer *time.Timer) {
 		case <-timer.C:
 		case <-h.changed:
 		case <-h.ctx.Done():
-			h.end(errHoldStopped)
-			return
 		case <-h.c.done:
-			h.end(h.c.cause())
+		}
+		// 同時に起きたときは、接続の終わりを Stop より優先する。
+		if err := h.c.cause(); err != nil {
+			h.end(fmt.Errorf("vts: InjectParameterData: %w", err))
+			return
+		}
+		if h.ctx.Err() != nil {
+			h.end(errHoldStopped)
 			return
 		}
 		timer.Reset(holdInterval)
 		// 応答を待ってから次に進むので、要求がたまらない(R13.5)。
 		if _, err := h.c.request(h.ctx, injectType, h.latest()); err != nil {
-			if h.ctx.Err() != nil {
+			// h.ctx が終わっていても、届いた失敗と接続の終わりは消さない。
+			if errors.Is(err, context.Canceled) {
 				err = errHoldStopped
 			}
 			h.end(err)

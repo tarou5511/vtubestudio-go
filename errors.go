@@ -81,7 +81,7 @@ var kinds = map[int]error{
 	454: ErrParameterInUse,
 }
 
-// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5)。
+// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5、R5.6)。
 func (e *APIError) Is(target error) bool {
 	kind, ok := kinds[e.ID]
 	return ok && target == kind

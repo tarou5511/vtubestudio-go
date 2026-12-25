@@ -12,10 +12,16 @@
 //	s.Silence("AuthenticationTokenRequest")  // 返事をしない
 //
 // モデルとアイテムは SetModels と SetItems で置き、実行されたホットキーは
-// Triggered で調べる。
+// Triggered で調べる。最初からあるパラメータは SetParameters で決め、受け取った値の
+// 送信は Injected で調べる。
 //
-// 公式文書か本物で確かめた動きだけを持つ。ホットキーの順番待ち、名前の長さの
-// 検査、トークンと名前の組の照合はしない。
+// 公式文書か本物で確かめた動きだけを持つ。次のことは再現しない。
+//   - ホットキーの順番待ち
+//   - 名前の長さと文字の検査。本物では作れない名前のパラメータも作れる
+//   - パラメータの値、割合、mode の検査
+//   - トークンと名前の組の照合
+//   - 送った値が約1秒で元に戻ること。一覧の値は、送信で変わらない
+//   - ほかのプラグインとの取り合い。必要なら Fail で352番、402番、454番を返させる
 package vtstest
 
 import (
@@ -50,6 +56,10 @@ type Server struct {
 	models    []Model
 	items     []Item
 	triggered []Trigger
+
+	parameters []Parameter // 最初からあるもの
+	customs    []custom
+	injected   []json.RawMessage // 成功した送信の data
 }
 
 type rule struct {
@@ -136,13 +146,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}()
 
-	authenticated := false
+	plugin := "" // 認証したプラグインの名前
 	for {
 		_, b, err := c.Read(context.Background())
 		if err != nil {
 			return
 		}
-		messageType, id, data := s.answer(c, b, &authenticated)
+		messageType, id, data := s.answer(c, b, &plugin)
 		if messageType == "" {
 			continue
 		}
@@ -164,7 +174,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // answer は、要求への応答を作る。応答しないときは、messageType を空にする。
-func (s *Server) answer(c *websocket.Conn, b []byte, authenticated *bool) (messageType, id string, data object) {
+// plugin は、この接続で認証したプラグインの名前。認証していなければ空。
+func (s *Server) answer(c *websocket.Conn, b []byte, plugin *string) (messageType, id string, data object) {
 	var r request
 	invalid := json.Unmarshal(b, &r) != nil
 	if r.RequestID == "" {
@@ -198,7 +209,7 @@ func (s *Server) answer(c *websocket.Conn, b []byte, authenticated *bool) (messa
 		return "APIStateResponse", r.RequestID, object{
 			"active":                      true,
 			"vTubeStudioVersion":          "1.9.0",
-			"currentSessionAuthenticated": *authenticated,
+			"currentSessionAuthenticated": *plugin != "",
 		}
 	case "AuthenticationTokenRequest":
 		token := rand.Text()
@@ -219,17 +230,18 @@ func (s *Server) answer(c *websocket.Conn, b []byte, authenticated *bool) (messa
 		case d.Developer == "":
 			return fail(102, "pluginDeveloper is missing.")
 		}
-		*authenticated = s.tokens[d.Token]
+		*plugin = d.Name
 		reason := "Token valid. The plugin is authenticated for the duration of this session."
-		if !*authenticated {
+		if !s.tokens[d.Token] {
+			*plugin = ""
 			reason = "Authentication request failed because token is invalid or has been revoked by the user."
 		}
-		return "AuthenticationResponse", r.RequestID, object{"authenticated": *authenticated, "reason": reason}
+		return "AuthenticationResponse", r.RequestID, object{"authenticated": *plugin != "", "reason": reason}
 	}
-	if !*authenticated { // 種類の誤りより先に見る
+	if *plugin == "" { // 種類の誤りより先に見る
 		return fail(8, "Current session is not authenticated.")
 	}
-	data, errorID, message := s.answerScene(r.MessageType, r.Data)
+	data, errorID, message := s.answerScene(*plugin, r.MessageType, r.Data)
 	if errorID != 0 {
 		return fail(errorID, message)
 	}

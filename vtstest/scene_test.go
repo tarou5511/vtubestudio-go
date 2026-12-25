@@ -251,9 +251,9 @@ func TestR7_5_R7_11_NothingAfterDisconnect(t *testing.T) {
 	for conn = range s.conns {
 	}
 	s.Disconnect()
-	authenticated := true
+	plugin := "p"
 	messageType, _, _ := s.answer(conn, []byte(`{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0",
-		"messageType":"HotkeyTriggerRequest","data":{"hotkeyID":"h1"}}`), &authenticated)
+		"messageType":"HotkeyTriggerRequest","data":{"hotkeyID":"h1"}}`), &plugin)
 	if got := s.Triggered(); messageType != "" || len(got) != 0 {
 		t.Errorf("切った後に %s を返し、%v を実行した", messageType, got)
 	}

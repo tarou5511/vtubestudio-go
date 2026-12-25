@@ -228,3 +228,121 @@ func TestR8_1_R8_8_R8_9_R9_1_R9_5_R10_1_R11_1_E2E_PopupHotkeys(t *testing.T) {
 		t.Errorf("ないアイテム: %v", err)
 	}
 }
+
+// 準備はいらない。試験用のカスタムパラメータを作り、最後に消す。モデルは動かない。
+func TestR12_1_R13_2_R13_3_R13_6_R14_1_R14_3_R15_1_E2E_PopupParameters(t *testing.T) {
+	e2eStart(t)
+	const plugin, name = "許可してください", "vtsE2ETest"
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	c := e2eDial(t)
+	if _, err := c.Login(ctx, vts.Plugin{Name: plugin, Developer: "vts E2E"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	find := func(list []vts.Parameter, name string) (vts.Parameter, bool) {
+		for _, p := range list {
+			if p.Name == name {
+				return p, true
+			}
+		}
+		return vts.Parameter{}, false
+	}
+	custom := func() (vts.Parameter, bool) {
+		t.Helper()
+		list, err := c.Parameters(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return find(list.Custom, name)
+	}
+	wantValue := func(when string, want float64) {
+		t.Helper()
+		if p, ok := custom(); !ok || p.Value != want {
+			t.Errorf("%s: 値 = %v(ある: %v)、%v のはず", when, p.Value, ok, want)
+		}
+	}
+	values := func(name string, v float64) vts.Injection {
+		return vts.Injection{Values: []vts.ParameterValue{{Name: name, Value: v}}}
+	}
+
+	list, err := c.Parameters(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("最初からあるもの%d個、カスタム%d個", len(list.Default), len(list.Custom))
+	if p, ok := find(list.Default, "FaceAngleX"); !ok || p.AddedBy != "VTube Studio" || p.Min >= p.Max {
+		t.Errorf("FaceAngleX = %+v(ある: %v)", p, ok)
+	}
+	if p, ok := find(list.Custom, name); ok && p.AddedBy != plugin {
+		t.Fatalf("%s は %s が作っている。上書きしないで終わる", name, p.AddedBy)
+	}
+
+	if err := c.CreateParameter(ctx, vts.CustomParameter{Name: name, Explanation: "test", Max: 100, Default: 10}); err != nil {
+		t.Fatal(err)
+	}
+	deleted := false
+	t.Cleanup(func() {
+		if deleted {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := c.DeleteParameter(ctx, name); err != nil {
+			t.Errorf("%s が残っている: %v", name, err)
+		}
+	})
+	time.Sleep(200 * time.Millisecond)
+	want := vts.Parameter{Name: name, AddedBy: plugin, Value: 10, Max: 100, Default: 10}
+	if p, _ := custom(); p != want {
+		t.Errorf("作ったもの = %+v、%+v のはず", p, want)
+	}
+
+	if err := c.InjectParameters(ctx, values(name, 50)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	wantValue("1回送った後", 50)
+	time.Sleep(1300 * time.Millisecond)
+	wantValue("1回送って1.5秒後", 10)
+
+	h, err := c.HoldParameters(ctx, values(name, 70))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 40 { // 4秒より長く、途切れずに保つ
+		time.Sleep(100 * time.Millisecond)
+		wantValue("保っている間", 70)
+	}
+	if err := h.Set(values(name, 30)); err != nil {
+		t.Error(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	wantValue("変えた後", 30)
+	time.Sleep(1500 * time.Millisecond)
+	wantValue("変えて1.7秒後", 30)
+	h.Stop()
+	if err := h.Err(); err != nil {
+		t.Error(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	wantValue("やめて1.5秒後", 10)
+
+	if err := c.InjectParameters(ctx, values("ParamAngleX", 0)); !errors.Is(err, vts.ErrParameterNotFound) {
+		t.Errorf("Live2Dパラメータ: %v", err)
+	}
+	if h, err := c.HoldParameters(ctx, values("vtsE2ENothing", 0)); h != nil || !errors.Is(err, vts.ErrParameterNotFound) {
+		t.Errorf("ないパラメータを保つ: %v", err)
+	}
+	if err := c.DeleteParameter(ctx, "vtsE2ENothing"); !errors.Is(err, vts.ErrParameterNotFound) {
+		t.Errorf("ないものを消す: %v", err)
+	}
+
+	if err := c.DeleteParameter(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	deleted = true
+	time.Sleep(200 * time.Millisecond)
+	if _, ok := custom(); ok {
+		t.Error("消したのに一覧に残っている")
+	}
+}

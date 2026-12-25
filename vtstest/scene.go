@@ -77,8 +77,9 @@ func (s *Server) Triggered() []Trigger {
 }
 
 // answerScene は、認証が必要な要求への応答を作る。失敗なら errorID を返す。
+// plugin は、要求したプラグインの名前。
 // s.mu を持って呼ぶ。
-func (s *Server) answerScene(messageType string, data json.RawMessage) (o object, errorID int, message string) {
+func (s *Server) answerScene(plugin, messageType string, data json.RawMessage) (o object, errorID int, message string) {
 	var d struct {
 		ModelID  string `json:"modelID"`
 		ItemFile string `json:"live2DItemFileName"`
@@ -111,6 +112,14 @@ func (s *Server) answerScene(messageType string, data json.RawMessage) (o object
 		}
 		return object{"itemsInSceneCount": len(s.items), "totalItemsAllowedCount": 60, "canLoadItemsRightNow": true,
 			"availableSpots": []int{}, "itemInstancesInScene": items, "availableItemFiles": []object{}}, 0, ""
+	case "InjectParameterDataRequest":
+		return s.inject(data)
+	case "InputParameterListRequest":
+		return s.listParameters()
+	case "ParameterCreationRequest":
+		return s.createParameter(plugin, data)
+	case "ParameterDeletionRequest":
+		return s.deleteParameter(data)
 	case "":
 		return nil, 6, "messageType is missing."
 	}

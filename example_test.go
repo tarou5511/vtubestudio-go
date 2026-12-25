@@ -168,3 +168,67 @@ func ExampleClient_ModelHotkeys() {
 	// Akari true 0
 	// Hiyori false 1
 }
+
+func ExampleClient_InjectParameters() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetParameters(vtstest.Parameter{Name: "FaceAngleX", Min: -30, Max: 30})
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	// 自分用のパラメータ。モデルへの割り当ては、VTube Studio の画面で行う。
+	err := c.CreateParameter(ctx, vts.CustomParameter{Name: "HeartRate", Min: 40, Max: 200, Default: 60})
+	if err != nil {
+		log.Fatal(err)
+	}
+	err = c.InjectParameters(ctx, vts.Injection{Values: []vts.ParameterValue{
+		{Name: "FaceAngleX", Value: 12.5, Weight: new(0.5)}, // 顔の追跡と半分ずつ混ぜる
+		{Name: "HeartRate", Value: 82},
+	}})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// モデルのLive2Dパラメータには、直接送れない。
+	err = c.InjectParameters(ctx, vts.Injection{Values: []vts.ParameterValue{{Name: "ParamAngleX", Value: 1}}})
+	fmt.Println("ない:", errors.Is(err, vts.ErrParameterNotFound))
+
+	// テストでは、届いた値を調べられる。
+	for _, in := range server.Injected() {
+		for _, v := range in.Values {
+			fmt.Println(v.Name, v.Value)
+		}
+	}
+	// Output:
+	// ない: true
+	// FaceAngleX 12.5
+	// HeartRate 82
+}
+
+func ExampleClient_HoldParameters() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetParameters(vtstest.Parameter{Name: "MouthOpen", Max: 1})
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	mouth := func(v float64) vts.Injection {
+		return vts.Injection{Values: []vts.ParameterValue{{Name: "MouthOpen", Value: v}}}
+	}
+	hold, err := c.HoldParameters(ctx, mouth(0.2)) // ここから0.5秒ごとに送り直す
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer hold.Stop()
+
+	// ほかのプラグインが、同じパラメータを操作し始めたことにする。
+	server.Fail("InjectParameterDataRequest", 454)
+	if err := hold.Set(mouth(0.8)); err != nil { // すぐに戻る。送った結果は Done と Err で分かる
+		log.Fatal(err)
+	}
+	<-hold.Done()
+	fmt.Println("取り合い:", errors.Is(hold.Err(), vts.ErrParameterInUse))
+	// Output: 取り合い: true
+}

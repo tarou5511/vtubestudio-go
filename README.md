@@ -2,7 +2,7 @@
 
 [VTube Studio](https://denchisoft.com/) の公開APIをGoから使うためのライブラリ(非公式)。
 
-**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧です。VTube Studio 1.35.10で動くことを確かめました。予定は [docs/decisions.md](docs/decisions.md) にあります。
+**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、パラメータの操作です。パラメータの操作のほかは、VTube Studio 1.35.10で動くことを確かめました。予定は [docs/decisions.md](docs/decisions.md) にあります。
 
 ## 使い方
 
@@ -29,11 +29,33 @@ if err != nil {
 _, err = c.TriggerHotkey(ctx, "Smile")
 ```
 
+値を送るだけだと約1秒で元に戻るので、続けるには `HoldParameters` で保ちます。
+
+```go
+hold, err := c.HoldParameters(ctx, vts.Injection{Values: []vts.ParameterValue{
+	{Name: "FaceAngleX", Value: 12.3},
+}})
+if err != nil {
+	return err
+}
+defer hold.Stop()
+
+// 値を変える。すぐに戻るので、毎フレーム呼んでもよい
+err = hold.Set(vts.Injection{Values: []vts.ParameterValue{
+	{Name: "FaceAngleX", Value: -5},
+}})
+```
+
 | したいこと | 関数 |
 |---|---|
 | 今のモデルのホットキーを調べる、実行する | `Hotkeys`、`TriggerHotkey` |
 | 他のモデルのホットキーを調べる(実行はできない) | `Models`、`ModelHotkeys` |
 | 画面に置いたLive2Dアイテムのホットキーを調べる、実行する | `Items`、`ItemHotkeys`、`TriggerItemHotkey` |
+| パラメータの値を1回送る、保つ | `InjectParameters`、`HoldParameters` |
+| パラメータと今の値を調べる | `Parameters` |
+| 自分用のパラメータを作る、消す | `CreateParameter`、`DeleteParameter` |
+
+モデルのLive2Dパラメータ(`ParamAngleX` など)には、直接送れません。最初からあるパラメータか自分で作ったパラメータに送り、VTube Studioの画面でモデルに割り当てます。
 
 VTube Studioがなくても、`vtstest` パッケージの偽のサーバーでテストできます。動く例は [example_test.go](example_test.go) にあります。
 

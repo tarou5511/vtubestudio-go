@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"math"
+	"reflect"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -23,6 +25,7 @@ type holdServer struct {
 	mu    sync.Mutex
 	start time.Time
 	got   []sending
+	data  []any // 送信ごとの data 全体
 }
 
 func (s *holdServer) sent() []sending {
@@ -46,6 +49,7 @@ func startHold(t *testing.T, answer func(n int, c *websocket.Conn, id string)) (
 			v := m["data"].(map[string]any)["parameterValues"].([]any)[0].(map[string]any)["value"].(float64)
 			s.mu.Lock()
 			s.got = append(s.got, sending{time.Since(s.start), v})
+			s.data = append(s.data, m["data"])
 			s.mu.Unlock()
 			if answer != nil {
 				answer(n, c, m.id())
@@ -108,6 +112,12 @@ func TestR13_2_R13_6_ResendForAnHour(t *testing.T) {
 		time.Sleep(time.Minute)
 		if n := len(s.sent()); n != 7201 {
 			t.Errorf("やめた後に%d回送った", n-7201)
+		}
+		if err := h.Err(); err != nil {
+			t.Errorf("やめた後の Err: %v", err)
+		}
+		if h.Set(values(2)) == nil {
+			t.Error("やめた後の Set が成功した")
 		}
 	})
 }
@@ -291,8 +301,12 @@ func TestR13_10_InvalidSetKeepsOldValue(t *testing.T) {
 		if ended(h) {
 			t.Errorf("終わった: %v", h.Err())
 		}
+		if err := errors.Join(h.Err(), h.Set(values(2))); err != nil {
+			t.Errorf("失敗した Set の後: %v", err)
+		}
+		synctest.Wait()
 		h.Stop()
-		wantSent(t, s, sending{0, 1}, sending{500 * ms, 1})
+		wantSent(t, s, sending{0, 1}, sending{500 * ms, 1}, sending{600 * ms, 2})
 	})
 }
 
@@ -431,4 +445,94 @@ func TestR13_5_OneSignalOneSend(t *testing.T) {
 		t.Error("送る値を取り出した後に、合図が残っている")
 	default:
 	}
+}
+
+// 0.5秒は、最初の送信を始めてから数える。
+func TestR13_2_SlowFirstResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, s := startHold(t, func(n int, c *websocket.Conn, id string) {
+			if n == 0 {
+				time.Sleep(600 * ms)
+			}
+			accepted(c, id)
+		})
+		h := mustHold(t, c, values(1))
+		time.Sleep(700 * ms)
+		h.Stop()
+		wantSent(t, s, sending{0, 1}, sending{600 * ms, 1}, sending{1100 * ms, 1})
+	})
+}
+
+// 保つ内容は、値だけでなく、すべての項目を送る。
+func TestR13_1_R13_2_R13_3_HoldsEverything(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, s := startHold(t, nil)
+		h := mustHold(t, c, Injection{Add: true, FaceFound: new(false), Values: []ParameterValue{
+			{Name: "a", Value: 1, Weight: new(0.0)}, {Name: "b", Value: 2}}})
+		time.Sleep(600 * ms)
+		h.Set(Injection{Add: true, FaceFound: new(true), Values: []ParameterValue{
+			{Name: "c", Value: 3}, {Name: "d", Value: 4, Weight: new(0.5)}}})
+		time.Sleep(600 * ms)
+		h.Stop()
+		s.sent()
+		type object = map[string]any
+		first := object{"mode": "add", "faceFound": false, "parameterValues": []any{
+			object{"id": "a", "value": 1.0, "weight": 0.0}, object{"id": "b", "value": 2.0}}}
+		second := object{"mode": "add", "faceFound": true, "parameterValues": []any{
+			object{"id": "c", "value": 3.0}, object{"id": "d", "value": 4.0, "weight": 0.5}}}
+		if want := []any{first, first, second, second}; !reflect.DeepEqual(s.data, want) {
+			t.Errorf("got %v\nwant %v", s.data, want)
+		}
+	})
+}
+
+// 先に起きた終わりの原因を、直後の Stop で消さない。
+func TestR13_7_R13_8_StopKeepsCause(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		at   time.Duration
+		want error
+	}{
+		{"disconnected while waiting for a response", 550 * ms, ErrDisconnected},
+		{"disconnected while idle", 250 * ms, ErrDisconnected},
+		{"rejected", 600 * ms, ErrParameterInUse},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for range 100 { // どちらを先に見るかは決まっていない
+				synctest.Test(t, func(t *testing.T) {
+					rejected := make(chan struct{})
+					c, _ := startHold(t, func(n int, c *websocket.Conn, id string) {
+						if n == 0 {
+							accepted(c, id)
+						} else if tt.want == ErrParameterInUse {
+							time.Sleep(100 * ms)
+							reply(c, id, "APIError", `{"errorID":454,"message":"m"}`)
+							close(rejected)
+						}
+					})
+					h := mustHold(t, c, values(1))
+					time.Sleep(tt.at)
+					if tt.want == ErrDisconnected {
+						c.disconnect("test")
+					} else {
+						<-rejected
+						for !ended(h) && c.waiting() { // 応答が、待っている要求に渡るまで
+							runtime.Gosched()
+						}
+					}
+					h.Stop()
+					if !errors.Is(h.Err(), tt.want) {
+						t.Fatalf("Err = %v", h.Err())
+					}
+				})
+			}
+		})
+	}
+}
+
+// waiting は、応答を待っている要求があるかを返す。
+func (c *Client) waiting() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.pending) > 0
 }

@@ -10,6 +10,7 @@ import (
 type Injection struct {
 	Values []ParameterValue
 	// Add が真なら、置き換えずに、今の値に足す。Weight は使われない。
+	// 顔の追跡などの値がないカスタムパラメータでは、Default ではなく0に足される。
 	Add bool
 	// FaceFound は、顔が見つかっているとみなすか。nil なら指定しない。
 	FaceFound *bool
