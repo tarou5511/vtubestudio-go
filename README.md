@@ -2,7 +2,7 @@
 
 [VTube Studio](https://denchisoft.com/) の公開APIをGoから使うためのライブラリ(非公式)。
 
-**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。VTube Studio 1.35.10で動くことを確かめました。予定は [docs/decisions.md](docs/decisions.md) にあります。
+**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、モデルの切り替えと移動、表情、ArtMeshの色、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。VTube Studio 1.35.10で動くことを確かめました。予定は [docs/decisions.md](docs/decisions.md) にあります。
 
 ## 使い方
 
@@ -75,11 +75,21 @@ c, err := vts.Dial(ctx, &vts.Options{Reconnect: true})
 | 今のモデルのホットキーを調べる、実行する | `Hotkeys`、`TriggerHotkey` |
 | 他のモデルのホットキーを調べる(実行はできない) | `Models`、`ModelHotkeys` |
 | 画面に置いたLive2Dアイテムのホットキーを調べる、実行する | `Items`、`ItemHotkeys`、`TriggerItemHotkey` |
+| 今のモデルを調べる、切り替える、取り外す、動かす | `CurrentModel`、`LoadModel`、`UnloadModel`、`MoveModel` |
+| 表情を調べる、切り替える | `Expressions`、`ExpressionDetails`、`Expression`、`SetExpression` |
+| ArtMeshを調べる、色を付ける | `ArtMeshes`、`TintArtMeshes` |
 | パラメータの値を1回送る、保つ | `InjectParameters`、`HoldParameters` |
-| パラメータと今の値を調べる | `Parameters` |
+| パラメータと今の値を調べる | `Parameters`、`Parameter`、`Live2DParameters` |
+| 顔が見つかっているか、動作の情報、フォルダ、光の色を調べる | `FaceFound`、`Statistics`、`Folders`、`SceneLighting` |
 | 自分用のパラメータを作る、消す | `CreateParameter`、`DeleteParameter` |
-| 通知を受け取る(モデルの読み込み、ホットキーの実行、試験用) | `SubscribeModelLoaded`、`SubscribeHotkeyTriggered`、`SubscribeTest` |
+| 通知を受け取る: モデル | `SubscribeModelLoaded`、`SubscribeModelMoved`、`SubscribeModelOutline`、`SubscribeModelAnimation`、`SubscribeModelConfigChanged` |
+| 通知を受け取る: そのほか | `SubscribeHotkeyTriggered`、`SubscribeTrackingStatus`、`SubscribeBackgroundChanged`、`SubscribePostProcessing`、`SubscribeCubismEditor`、`SubscribeTest` |
+| 専用の関数がない要求と通知を、名前とJSONで使う | `Request`、`SubscribeRaw` |
 | 切れたことと、つなぎ直したことを知る | `StateChanges` |
+
+`LoadModel` は、読み込みが終わる前に戻ります。終わったことは `SubscribeModelLoaded` で分かります。続けて切り替えるには、2秒空ける必要があります。
+
+ArtMeshに付けた色は、接続が切れると元に戻ります。`Reconnect` を選んでも、付け直しません。
 
 モデルのLive2Dパラメータ(`ParamAngleX` など)には、直接送れません。最初からあるパラメータか自分で作ったパラメータに送り、VTube Studioの画面でモデルに割り当てます。
 

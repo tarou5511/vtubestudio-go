@@ -12,13 +12,20 @@
 //	s.Silence("AuthenticationTokenRequest")  // 返事をしない
 //
 // モデルとアイテムは SetModels と SetItems で置き、実行されたホットキーは
-// Triggered で調べる。最初からあるパラメータは SetParameters で決め、受け取った値の
+// Triggered で調べる。モデルの位置、表情、ArtMeshは Model で決め、付けられた色は
+// Tints で調べる。最初からあるパラメータは SetParameters で決め、受け取った値の
 // 送信は Injected で調べる。通知は Emit で送る。
+//
+// 動作の情報、フォルダ、光の色、顔には、決まった値を返す。変えるときと、このサーバーが
+// 知らない要求に答えるときは、Respond を使う。
 //
 // つなぎ直しは、Disconnect で切り、Refuse と RevokeTokens を合わせて試す。
 //
 // 公式文書か本物で確かめた動きだけを持つ。次のことは再現しない。
 //   - ホットキーの順番待ち
+//   - モデルの読み込みにかかる時間と、切り替えの2秒の間隔。すぐに切り替わる。必要なら
+//     Fail で153番を返させる
+//   - 移動にかかる時間と、範囲の検査。すぐに動き終わる
 //   - 名前の長さと文字の検査。本物では作れない名前のパラメータも作れる
 //   - パラメータの値、割合、mode の検査
 //   - トークンと名前の組の照合
@@ -58,6 +65,7 @@ type Server struct {
 	models    []Model
 	items     []Item
 	triggered []Trigger
+	tints     []json.RawMessage // 成功した、色を付ける要求の data
 
 	parameters []Parameter // 最初からあるもの
 	customs    []custom
@@ -70,6 +78,7 @@ type Server struct {
 type rule struct {
 	silent  bool
 	errorID int
+	data    json.RawMessage // あれば、これを応答にする
 }
 
 // NewServer は、空いているポートでサーバーを始める。使い終わったら Close を呼ぶ。
@@ -91,6 +100,22 @@ func (s *Server) Fail(messageType string, id int) { s.set(messageType, rule{erro
 
 // Silence は、接続を保ったまま、messageType の要求に応答しないようにする。
 func (s *Server) Silence(messageType string) { s.set(messageType, rule{silent: true}) }
+
+// Respond は、messageType の要求に、data をJSONに変えた内容で応答するようにする。
+// 応答の種類は、messageType の Request を Response に変えたもの。このサーバーが知らない
+// 種類でもよい。data をJSONに変えられなければ panic する。
+//
+//	s.Respond("FaceFoundRequest", map[string]any{"found": false})
+//
+// 認証していない接続にも応答し、要求は実行しない。Fail と Silence とは、最後に
+// 指定したものが効く。
+func (s *Server) Respond(messageType string, data any) {
+	b, err := json.Marshal(data)
+	if err != nil {
+		panic("vtstest: Respond: " + err.Error())
+	}
+	s.set(messageType, rule{data: b})
+}
 
 // Reset は、messageType の要求への応答を元に戻す。
 func (s *Server) Reset(messageType string) {
@@ -175,13 +200,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 
 // answer は、要求への応答を作る。応答しないときは、messageType を空にする。
 // plugin は、この接続で認証したプラグインの名前。認証していなければ空。
-func (s *Server) answer(c *websocket.Conn, b []byte, plugin *string) (messageType, id string, data object) {
+func (s *Server) answer(c *websocket.Conn, b []byte, plugin *string) (messageType, id string, data any) {
 	var r request
 	invalid := json.Unmarshal(b, &r) != nil
 	if r.RequestID == "" {
 		r.RequestID = rand.Text() // 公式も、省略されると適当なIDを付ける
 	}
-	fail := func(errorID int, message string) (string, string, object) {
+	fail := func(errorID int, message string) (string, string, any) {
 		return "APIError", r.RequestID, object{"errorID": errorID, "message": message}
 	}
 	switch {
@@ -199,8 +224,11 @@ func (s *Server) answer(c *websocket.Conn, b []byte, plugin *string) (messageTyp
 		return "", "", nil
 	}
 	if rule, ok := s.rules[r.MessageType]; ok {
-		if rule.silent {
+		switch {
+		case rule.silent:
 			return "", "", nil
+		case rule.data != nil:
+			return strings.TrimSuffix(r.MessageType, "Request") + "Response", r.RequestID, rule.data
 		}
 		return fail(rule.errorID, "Error requested by the test.")
 	}

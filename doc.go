@@ -1,7 +1,8 @@
 // Package vts は、VTube Studio の公開APIをGoから使うための非公式ライブラリ。
 //
-// Dial でつなぎ、Client.Login で認証する。その後、ホットキーの一覧と実行、
-// モデルとアイテムの一覧、パラメータの操作、通知の受け取りができる。開発中のため、公開する名前は変わることがある。
+// Dial でつなぎ、Client.Login で認証する。その後、ホットキーの一覧と実行、モデルの
+// 切り替えと移動、表情、ArtMeshの色、アイテムの一覧、パラメータの操作、通知の受け取りが
+// できる。開発中のため、公開する名前は変わることがある。
 //
 // # ホットキー
 //
@@ -10,6 +11,18 @@
 // Client.ItemHotkeys と Client.TriggerItemHotkey に渡す。ほかのモデルは、
 // Client.ModelHotkeys で調べられるが、実行はできない。
 //
+// # モデル、表情、色
+//
+// Client.CurrentModel で今のモデルを調べ、Client.LoadModel で切り替え、Client.MoveModel で
+// 動かす。切り替えと移動は、終わる前に戻る。読み込みが終わったことは
+// Client.SubscribeModelLoaded で分かる。
+//
+// Client.SetExpression で表情を、Client.TintArtMeshes でArtMeshの色を変える。色は、接続が
+// 切れると元に戻る。
+//
+// モデルの名前は、VTube Studio の返す場所によって大文字と小文字が違うことがある。
+// 見分けるにはIDを使う。
+//
 // # パラメータ
 //
 // Client.InjectParameters で値を1回送る。約1秒で元に戻るので、保つには
@@ -17,14 +30,18 @@
 // Client.CreateParameter で自分用のパラメータを作れる。モデルのLive2Dパラメータには
 // 直接送れないので、VTube Studio の画面で割り当てる。
 //
-// 値の Weight と FaceFound はポインタで、nil は「指定しない」を示す。
-// Go 1.26からは new(0.5) や new(false) と書ける。
+// Injection.FaceFound や ModelMove.X のように、指定しないことと0を区別する項目はポインタで、
+// nil は「指定しない」を示す。new(0.5) や new(false) と書ける。
 //
 // # 通知
 //
-// Client.SubscribeModelLoaded、Client.SubscribeHotkeyTriggered、Client.SubscribeTest
-// で登録し、返された Subscription の Events から受け取る。同じ種類は、1つの接続で
+// Client.SubscribeModelLoaded や Client.SubscribeHotkeyTriggered などで登録し、
+// 返された Subscription の Events から受け取る。同じ種類は、1つの接続で
 // 1つだけ登録できる。
+//
+// # 専用の関数がない機能
+//
+// Client.Request と Client.SubscribeRaw で、公式の要求と通知を、名前とJSONで使える。
 //
 // # つなぎ直し
 //
@@ -43,6 +60,8 @@
 // Hold は、つながったまま応答が5秒ないと、ErrNoResponse で終わる。通信が途切れて相手が
 // 黙って消えたときは、切断と分かるより先にこうなるので、つなぎ直しても再開しない。
 // Hold.Done で終わりを知り、Client.HoldParameters からやり直す。
+//
+// Client.TintArtMeshes で付けた色は、付け直さない。
 //
 // # エラー
 //

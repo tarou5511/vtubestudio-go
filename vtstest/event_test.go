@@ -188,3 +188,10 @@ func TestQ2_ConcurrentEvents(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+// 実機と同じく、大文字と小文字が違っても、公式の名前で登録する。
+func TestR7_18_EventNameCase(t *testing.T) {
+	_, c := scene(t)
+	subscribed(t, c, `"eventName":"testevent","subscribe":true`, "1", `"TestEvent"`)
+	subscribed(t, c, `"eventName":"TESTEVENT","subscribe":false`, "0", ``)
+}

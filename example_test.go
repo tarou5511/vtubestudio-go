@@ -2,8 +2,10 @@ package vts_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
 	"log"
 	"time"
 
@@ -291,4 +293,121 @@ func ExampleOptions_reconnect() {
 	// つながっている: false
 	// つながっている: true
 	// Akari
+}
+
+func ExampleClient_MoveModel() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetModels(
+		vtstest.Model{ID: "m1", Name: "Akari", Loaded: true},
+		vtstest.Model{ID: "m2", Name: "Hiyori", Position: vtstest.ModelPosition{X: 0.5, Size: -70}},
+	)
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	// 本物では、読み込みが終わる前に戻る。終わったことは SubscribeModelLoaded で分かる。
+	if _, err := c.LoadModel(ctx, "m2"); err != nil {
+		log.Fatal(err)
+	}
+	// 1秒かけて横の中央に動かし、大きさを10増やす。nil の項目は変わらない。
+	if err := c.MoveModel(ctx, vts.ModelMove{X: new(0.0), Duration: time.Second}); err != nil {
+		log.Fatal(err)
+	}
+	if err := c.MoveModel(ctx, vts.ModelMove{Size: new(10.0), Relative: true}); err != nil {
+		log.Fatal(err)
+	}
+	m, err := c.CurrentModel(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(m.Name, m.Position.X, m.Position.Size)
+	// Output: Hiyori 0 -60
+}
+
+func ExampleClient_SetExpression() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetModels(vtstest.Model{ID: "m1", Name: "Akari", Loaded: true, Expressions: []vtstest.Expression{
+		{File: "EyesCry.exp3.json", Active: true}, {File: "EyesLove.exp3.json"},
+	}})
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	// 有効な表情をすべて無効にする。
+	list, err := c.Expressions(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, e := range list.Expressions {
+		if e.Active {
+			if err := c.SetExpression(ctx, vts.ExpressionChange{File: e.File, Active: false}); err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println("無効にした:", e.Name)
+		}
+	}
+	err = c.SetExpression(ctx, vts.ExpressionChange{File: "Smile.exp3.json", Active: true})
+	fmt.Println("ない:", errors.Is(err, vts.ErrExpressionNotFound))
+	// Output:
+	// 無効にした: EyesCry
+	// ない: true
+}
+
+func ExampleClient_TintArtMeshes() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetModels(vtstest.Model{ID: "m1", Name: "Akari", Loaded: true, ArtMeshes: []vtstest.ArtMesh{
+		{Name: "hair_front"}, {Name: "hair_back"}, {Name: "eye_left"},
+	}})
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	hair := vts.ArtMeshMatch{NamesContaining: []string{"hair"}}
+	n, err := c.TintArtMeshes(ctx, vts.Tint{Color: color.NRGBA{R: 255, G: 120, B: 120, A: 255}}, hair)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("赤くした:", n)
+	// 白にすると、元の色に戻る。
+	if _, err := c.TintArtMeshes(ctx, vts.Tint{Color: color.NRGBA{R: 255, G: 255, B: 255, A: 255}}, hair); err != nil {
+		log.Fatal(err)
+	}
+
+	// テストでは、受け取った色を調べられる。
+	for _, tint := range server.Tints() {
+		fmt.Println(tint.Color, tint.Match.NamesContaining)
+	}
+	// Output:
+	// 赤くした: 2
+	// {255 120 120 255} [hair]
+	// {255 255 255 255} [hair]
+}
+
+func ExampleClient_Request() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.Respond("ItemUnloadRequest", map[string]any{
+		"unloadedItems": []map[string]any{{"instanceID": "i1", "fileName": "pudding"}},
+	})
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoadedByThisPlugin":true}`))
+	if err != nil {
+		log.Fatal(err)
+	}
+	var data struct {
+		Items []struct {
+			File string `json:"fileName"`
+		} `json:"unloadedItems"`
+	}
+	if err := json.Unmarshal(b, &data); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(data.Items[0].File)
+	// Output: pudding
 }

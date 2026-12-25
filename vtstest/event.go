@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -67,6 +68,9 @@ func (s *Server) subscribe(c *websocket.Conn, data json.RawMessage) (object, int
 		Subscribe bool   `json:"subscribe"`
 	}
 	json.Unmarshal(data, &d)
+	if i := slices.IndexFunc(eventNames, func(n string) bool { return strings.EqualFold(n, d.Name) }); i >= 0 {
+		d.Name = eventNames[i] // 実機は、大文字と小文字を区別せず、公式の名前で登録する
+	}
 	names := s.subscribed[c]
 	switch {
 	case d.Name == "" && !d.Subscribe:

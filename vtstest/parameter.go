@@ -87,15 +87,12 @@ func (s *Server) inject(data json.RawMessage) (object, int, string) {
 }
 
 func (s *Server) listParameters() (object, int, string) {
-	entry := func(p Parameter, addedBy string) object {
-		return object{"name": p.Name, "addedBy": addedBy, "value": p.Value, "min": p.Min, "max": p.Max, "defaultValue": p.Default}
-	}
 	defaults, customs := []object{}, []object{}
 	for _, p := range s.parameters {
-		defaults = append(defaults, entry(p, "VTube Studio"))
+		defaults = append(defaults, parameterEntry(p, "VTube Studio"))
 	}
 	for _, p := range s.customs {
-		customs = append(customs, entry(p.Parameter, p.addedBy))
+		customs = append(customs, parameterEntry(p.Parameter, p.addedBy))
 	}
 	var m Model
 	if i := s.current(); i >= 0 {
@@ -103,6 +100,10 @@ func (s *Server) listParameters() (object, int, string) {
 	}
 	return object{"modelLoaded": m.Loaded, "modelName": m.Name, "modelID": m.ID,
 		"defaultParameters": defaults, "customParameters": customs}, 0, ""
+}
+
+func parameterEntry(p Parameter, addedBy string) object {
+	return object{"name": p.Name, "addedBy": addedBy, "value": p.Value, "min": p.Min, "max": p.Max, "defaultValue": p.Default}
 }
 
 func (s *Server) createParameter(plugin string, data json.RawMessage) (object, int, string) {

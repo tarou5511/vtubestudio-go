@@ -134,7 +134,7 @@
 確認日: 2026-12-26(版は上と同じ)
 
 - `ParameterValueRequest` は `name`。応答は一覧の1件と同じ項目。なければ500番
-- `Live2DParameterListRequest`(`data` なし)。公式の文は、モデルがないとき「エラーを返す」と「`modelLoaded` が `false` で一覧は空」の両方を書いている。取り外しの直後は、前のモデルの一覧が返った(実機。2026-12-26)。取り外しが終わった後の動きは未確認
+- `Live2DParameterListRequest`(`data` なし)。公式の文は、モデルがないとき「エラーを返す」と「`modelLoaded` が `false` で一覧は空」の両方を書いている。実機(2026-12-26)では、エラーではなく後の方になる
 - `FaceFoundRequest` は `found`、`StatisticsRequest` は `uptime`(ミリ秒)など、`VTSFolderInfoRequest` は6つのフォルダの名前。どれも `data` なし
 - `SceneColorOverlayInfoRequest`(`data` なし)。重ねる色は0〜459で、255を超えることがある
 

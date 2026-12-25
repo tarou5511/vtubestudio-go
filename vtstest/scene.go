@@ -13,6 +13,13 @@ type Model struct {
 	Name    string
 	Loaded  bool // 今読み込まれているか
 	Hotkeys []Hotkey
+
+	// 次は、今のモデルになっている間の応答に使う。
+	Position      ModelPosition
+	Expressions   []Expression
+	ArtMeshes     []ArtMesh
+	ArtMeshGroups []ArtMeshGroup
+	Parameters    []Parameter // Live2Dパラメータ
 }
 
 // Item は、画面に置かれたアイテム。ホットキーを使えるのは、Type が Live2D のものだけ。
@@ -48,7 +55,7 @@ func (s *Server) SetModels(models ...Model) {
 	models = slices.Clone(models)
 	loaded := false
 	for i := range models {
-		models[i].Hotkeys = slices.Clone(models[i].Hotkeys)
+		models[i] = models[i].clone()
 		models[i].Loaded = models[i].Loaded && !loaded
 		loaded = loaded || models[i].Loaded
 	}
@@ -120,6 +127,26 @@ func (s *Server) answerScene(plugin, messageType string, data json.RawMessage) (
 		return s.createParameter(plugin, data)
 	case "ParameterDeletionRequest":
 		return s.deleteParameter(data)
+	case "CurrentModelRequest":
+		return s.currentModel()
+	case "ModelLoadRequest":
+		return s.loadModel(data)
+	case "MoveModelRequest":
+		return s.moveModel(data)
+	case "ExpressionStateRequest":
+		return s.expressionState(data)
+	case "ExpressionActivationRequest":
+		return s.setExpression(data)
+	case "ArtMeshListRequest":
+		return s.artMeshes()
+	case "ColorTintRequest":
+		return s.tint(data)
+	case "ParameterValueRequest":
+		return s.parameterValue(data)
+	case "Live2DParameterListRequest":
+		return s.live2DParameters()
+	case "FaceFoundRequest", "StatisticsRequest", "VTSFolderInfoRequest", "SceneColorOverlayInfoRequest":
+		return fixed(messageType), 0, ""
 	case "":
 		return nil, 6, "messageType is missing."
 	}
