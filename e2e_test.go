@@ -1,12 +1,16 @@
 package vts_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
 	"image/color"
+	"image/png"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -796,5 +800,207 @@ func e2eReceive[E any](ctx context.Context, t *testing.T, s *vts.Subscription[E]
 	case <-ctx.Done():
 		t.Fatal("通知が届かない")
 		panic("unreachable")
+	}
+}
+
+// 画面では、プラグインの許可、画像を置く許可、画像の確認に「許可」と答え、ArtMeshを2つ選び、
+// モデルを1回クリックする。
+func TestR17_17_R17_18_R25_1_R25_2_R26_1_R26_3_R26_4_R26_6_R27_1_R27_3_R28_1_R29_1_R29_3_R29_5_R30_1_R31_1_E2E_PopupItems(t *testing.T) {
+	e2eStart(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	plugin := vts.Plugin{Name: "許可してください", Developer: "vts E2E"}
+	c := e2eDial(t)
+	token, err := c.Login(ctx, plugin, "")
+	ok(err)
+	before, err := c.Items(ctx)
+	ok(err)
+
+	var placed []string // このテストが置いたもの
+	t.Cleanup(func() {  // 途中で失敗しても、置いたものだけを消す
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c, err := vts.Dial(ctx, nil) // e2eDial の ctx は、もう終わっている
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.Close()
+		if err := c.Authenticate(ctx, plugin, token); err != nil {
+			t.Error(err)
+			return
+		}
+		if len(placed) > 0 {
+			if _, err := c.UnloadItems(ctx, vts.ItemMatch{IDs: placed, IncludeOthers: true}); err != nil {
+				t.Errorf("置いたものを消せない: %v", err)
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+		after, err := c.Items(ctx)
+		if err != nil || len(after) != len(before) {
+			t.Errorf("アイテム = %d個, %v。はじめは%d個", len(after), err, len(before))
+		}
+		for _, it := range before {
+			if !slices.ContainsFunc(after, func(a vts.Item) bool { return a.ID == it.ID && a.Order == it.Order && a.Pinned == it.Pinned }) {
+				t.Errorf("元のアイテムが変わった: %+v", it)
+			}
+		}
+	})
+
+	// 許可と、置くこと。
+	ok(c.RequestPermission(ctx, vts.PermissionLoadImages))
+	permissions, err := c.Permissions(ctx)
+	ok(err)
+	if !slices.Contains(permissions, vts.Permission{Name: vts.PermissionLoadImages, Granted: true}) {
+		t.Errorf("許可 = %+v", permissions)
+	}
+	events, err := c.SubscribeItem(ctx, vts.ItemFilter{})
+	ok(err)
+	// wait は、id のアイテムの、kind の通知を待つ。
+	wait := func(kind, id string) {
+		t.Helper()
+		for {
+			if e := e2eReceive(ctx, t, events); e.Type == kind && e.ItemID == id {
+				return
+			}
+		}
+	}
+	slots, err := c.ItemSlots(ctx)
+	ok(err)
+	if !slots.CanLoad || slots.Count != len(before) || len(slots.FreeOrders)+slots.Count != slots.Max {
+		t.Errorf("置ける状態 = %+v", slots)
+	}
+	picture := image.NewNRGBA(image.Rect(0, 0, 128, 128))
+	for i := range 128 * 128 {
+		if x, y := i%128-64, i/128-64; x*x+y*y < 60*60 {
+			picture.Set(i%128, i/128, color.NRGBA{60, 120, 230, 255})
+		}
+	}
+	var data bytes.Buffer
+	ok(png.Encode(&data, picture))
+	order := slots.FreeOrders[len(slots.FreeOrders)-1]
+	gone, err := c.LoadItemImage(ctx, vts.ItemImage{FileName: "vts-e2e.png", Data: data.Bytes()}, // 確認の画面が出る
+		vts.ItemOptions{X: new(-0.6), Y: new(0.5), Size: new(0.2), Rotation: new(0.0), Order: &order, Flipped: true, Smoothing: new(0.25), Fade: new(200 * time.Millisecond)})
+	ok(err)
+	placed = append(placed, gone.ID)
+	wait("Added", gone.ID)
+	keep, err := c.LoadItem(ctx, gone.FileName, vts.ItemOptions{X: new(0.6), Y: new(0.5), Size: new(0.2), KeepAfterDisconnect: true}) // 付いた名前で置く
+	ok(err)
+	placed = append(placed, keep.ID)
+	find := func(c *vts.Client, id string) (vts.Item, bool) {
+		t.Helper()
+		items, err := c.Items(ctx)
+		ok(err)
+		i := slices.IndexFunc(items, func(it vts.Item) bool { return it.ID == id })
+		if i < 0 {
+			return vts.Item{}, false
+		}
+		return items[i], true
+	}
+	if it, _ := find(c, gone.ID); it.Type != "PNG" || it.Order != order || !it.Flipped || it.Locked || it.Censored || it.Smoothing != 0.25 || it.Pinned {
+		t.Errorf("置いたアイテム = %+v", it)
+	}
+	if _, err := c.LoadItem(ctx, "no-such-file.png", vts.ItemOptions{}); !errors.Is(err, vts.ErrItemFileNotFound) {
+		t.Errorf("ないファイル: %v", err)
+	}
+	if _, err := c.LoadItem(ctx, gone.FileName, vts.ItemOptions{Order: &order, FailIfOrderTaken: true}); !errors.Is(err, vts.ErrItemOrderTaken) {
+		t.Errorf("埋まっている順番: %v", err)
+	}
+	files, err := c.ItemFiles(ctx)
+	ok(err)
+	t.Logf("PCのファイル%d個、置く前のアイテム%d個", len(files), len(before))
+
+	// 動かす、見た目、挟む。
+	results, err := c.MoveItems(ctx,
+		vts.ItemMove{ID: gone.ID, X: new(-0.4), Flip: new(false), Duration: 300 * time.Millisecond, Easing: vts.EaseBoth},
+		vts.ItemMove{ID: "none", X: new(0.0)},
+		vts.ItemMove{ID: keep.ID, X: new(0.4), Rotation: new(45.0)})
+	if !errors.Is(err, vts.ErrItemNotFound) || len(results) != 3 || results[0].Err != nil || !errors.Is(results[1].Err, vts.ErrItemNotFound) || results[2].Err != nil {
+		t.Errorf("移動 = %+v, %v", results, err)
+	}
+	if it, _ := find(c, gone.ID); it.Flipped {
+		t.Errorf("反転が戻らない: %+v", it)
+	}
+	animation, err := c.ControlItem(ctx, gone.ID, vts.ItemControl{Brightness: new(0.5), Opacity: new(0.8)})
+	ok(err)
+	t.Logf("動かない画像の状態: %+v", animation)
+	if _, err := c.ControlItem(ctx, "none", vts.ItemControl{Opacity: new(1.0)}); !errors.Is(err, vts.ErrItemNotFound) {
+		t.Errorf("ないアイテムの見た目: %v", err)
+	}
+	meshes, err := c.ArtMeshes(ctx)
+	ok(err)
+	for _, sort := range []vts.ItemSort{
+		{Insert: true, Front: vts.ItemLayer{ArtMesh: meshes.Names[0]}},
+		{Insert: true, Front: vts.ItemLayer{ArtMesh: "no such ArtMesh"}},
+		{Insert: true, Front: vts.ItemLayer{FullyBehind: true}},
+		{InsertBack: true, Back: vts.ItemLayer{FullyBehind: true}},
+		{Front: vts.ItemLayer{FullyInFront: true}}, // 挟むのをやめる
+	} {
+		r, err := c.SortItem(ctx, gone.ID, sort)
+		if err != nil || !r.ModelLoaded || sort.Front.ArtMesh != "" && r.FrontFound != (sort.Front.ArtMesh == meshes.Names[0]) {
+			t.Errorf("挟む %+v: %+v, %v", sort, r, err)
+		}
+		t.Logf("挟む %+v: 前 %v、後ろ %v", sort, r.FrontFound, r.BackFound)
+	}
+
+	// 選んでもらい、その1つに固定して、外す。
+	choice, err := c.SelectArtMeshes(ctx, vts.ArtMeshSelection{Count: 2, Text: "2つ選んで OK を押してください"})
+	ok(err)
+	if len(choice.Selected) != 2 || len(choice.Rest) != len(meshes.Names)-2 {
+		t.Errorf("選ばれたもの%d個、残り%d個", len(choice.Selected), len(choice.Rest))
+	}
+	time.Sleep(time.Second) // 画面が閉じるのを待つ
+	ok(c.PinItem(ctx, gone.ID, vts.ItemPin{At: vts.PinPosition{ArtMesh: choice.Selected[0]}}))
+	wait("DroppedPinned", gone.ID)
+	if it, _ := find(c, gone.ID); !it.Pinned || it.PinnedArtMesh != choice.Selected[0] || it.PinnedModelID == "" {
+		t.Errorf("固定したアイテム = %+v", it)
+	}
+	ok(c.UnpinItem(ctx, gone.ID))
+	wait("DroppedUnpinned", gone.ID)
+	if err := c.PinItem(ctx, gone.ID, vts.ItemPin{At: vts.PinPosition{ArtMesh: "no such ArtMesh"}}); !errors.Is(err, vts.ErrArtMeshNotFound) {
+		t.Errorf("ないArtMesh: %v", err)
+	}
+
+	// クリックされた位置に固定する。
+	clicks, err := c.SubscribeModelClicked(ctx, true)
+	ok(err)
+	var click vts.ModelClickedEvent
+	t.Log("モデルのクリックを待つ")
+	select {
+	case click = <-clicks.Events():
+	case <-ctx.Done():
+		t.Fatal("クリックが届かない")
+	}
+	if !click.OnModel || !click.ModelLoaded || click.ModelID == "" || click.WindowWidth <= 0 || click.WindowHeight <= 0 || len(click.ArtMeshes) == 0 {
+		t.Fatalf("クリック = %+v", click)
+	}
+	hit := click.ArtMeshes[0]
+	ok(c.PinItem(ctx, gone.ID, vts.ItemPin{At: hit.Position, AngleFrom: vts.AngleFromWindow, Size: 0.15, AbsoluteSize: true}))
+	if it, _ := find(c, gone.ID); it.PinnedArtMesh != hit.Position.ArtMesh || it.PinnedModelID != click.ModelID {
+		t.Errorf("クリックの位置に固定したアイテム = %+v", it)
+	}
+	time.Sleep(2 * time.Second) // 目で確かめられるようにする
+
+	// 切れたら、残すように置いたものだけが残る。
+	ok(c.Close())
+	time.Sleep(time.Second)
+	c = e2eDial(t)
+	ok(c.Authenticate(ctx, plugin, token))
+	if it, found := find(c, gone.ID); found {
+		t.Errorf("切れても消えない: %+v", it)
+	}
+	if _, found := find(c, keep.ID); !found {
+		t.Error("残すように置いたものが消えた")
+	}
+	unloaded, err := c.UnloadItems(ctx, vts.ItemMatch{Own: true}) // つなぎ直しても、自分のもの
+	ok(err)
+	if len(unloaded) != 1 || unloaded[0].ID != keep.ID {
+		t.Errorf("消したもの = %+v", unloaded)
 	}
 }
