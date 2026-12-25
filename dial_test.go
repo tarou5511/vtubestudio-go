@@ -161,6 +161,9 @@ func TestR1_5_DialCanceled(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("err = %v", err)
 		}
+		if strings.Contains(err.Error(), "Allow Plugin API access") {
+			t.Errorf("自分で中断したのに、設定の確認を促している: %v", err)
+		}
 	})
 	t.Run("deadline", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
@@ -209,6 +212,21 @@ func TestR1_6_HintWhenPeerHangsUp(t *testing.T) {
 	}()
 	_, err = Dial(t.Context(), &Options{URL: "ws://" + l.Addr().String()})
 	if err == nil || !strings.Contains(err.Error(), "Allow Plugin API access") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// WSLのミラーモードでは、VTube Studio が動いていないと、応答なしのまま期限が来る。
+func TestR1_5_R1_6_HintOnDeadline(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0") // 接続は受けるが、返事をしない
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	_, err = Dial(ctx, &Options{URL: "ws://" + l.Addr().String()})
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "Allow Plugin API access") {
 		t.Errorf("err = %v", err)
 	}
 }

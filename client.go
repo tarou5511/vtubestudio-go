@@ -116,11 +116,11 @@ func Dial(ctx context.Context, opts *Options) (*Client, error) {
 
 func dialError(ctx context.Context, u *url.URL, resp *http.Response, err error) error {
 	if ctxErr := contextErr(ctx); ctxErr != nil {
-		return fmt.Errorf("vts: dial %s: %w", u.Redacted(), ctxErr)
+		err = ctxErr
 	}
 	// 相手がいないときの失敗は、環境によって拒否、応答なし、つながった後の切断と違うので、
-	// 返事を1つも受け取れなかった失敗すべてに、確かめる点を添える(R1.6)。
-	if resp == nil {
+	// 返事を1つも受け取れなかった失敗すべてに、確かめる点を添える。利用者の中断は除く(R1.6)。
+	if resp == nil && !errors.Is(err, context.Canceled) {
 		return fmt.Errorf("vts: dial %s: %w (check that VTube Studio is running, the port is correct, "+
 			"and \"Allow Plugin API access\" is on in its settings)", u.Redacted(), err)
 	}
