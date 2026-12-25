@@ -13,7 +13,9 @@
 //
 // モデルとアイテムは SetModels と SetItems で置き、実行されたホットキーは
 // Triggered で調べる。最初からあるパラメータは SetParameters で決め、受け取った値の
-// 送信は Injected で調べる。
+// 送信は Injected で調べる。通知は Emit で送る。
+//
+// つなぎ直しは、Disconnect で切り、Refuse と RevokeTokens を合わせて試す。
 //
 // 公式文書か本物で確かめた動きだけを持つ。次のことは再現しない。
 //   - ホットキーの順番待ち
@@ -21,6 +23,7 @@
 //   - パラメータの値、割合、mode の検査
 //   - トークンと名前の組の照合
 //   - 送った値が約1秒で元に戻ること。一覧の値は、送信で変わらない
+//   - 通知の設定の検査と絞り込み。ホットキーの実行などで、自動で通知を送ること
 //   - ほかのプラグインとの取り合い。必要なら Fail で352番、402番、454番を返させる
 package vtstest
 
@@ -32,7 +35,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/coder/websocket"
 )
@@ -60,6 +62,9 @@ type Server struct {
 	parameters []Parameter // 最初からあるもの
 	customs    []custom
 	injected   []json.RawMessage // 成功した送信の data
+
+	subscribed map[*websocket.Conn][]string // 接続ごとの、登録している通知
+	refusing   bool                         // 新しい接続を受け付けないか
 }
 
 type rule struct {
@@ -70,9 +75,10 @@ type rule struct {
 // NewServer は、空いているポートでサーバーを始める。使い終わったら Close を呼ぶ。
 func NewServer() *Server {
 	s := &Server{
-		conns:  map[*websocket.Conn]bool{},
-		tokens: map[string]bool{},
-		rules:  map[string]rule{},
+		conns:      map[*websocket.Conn]bool{},
+		tokens:     map[string]bool{},
+		rules:      map[string]rule{},
+		subscribed: map[*websocket.Conn][]string{},
 	}
 	s.http = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = "ws" + strings.TrimPrefix(s.http.URL, "http")
@@ -131,6 +137,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	// 相手は、Accept の途中でつながったと知る。Disconnect が切り損ねないように、
 	// 登録するまでロックを離さない。
 	s.mu.Lock()
+	if s.refusing {
+		s.mu.Unlock()
+		http.Error(w, "refused by the test", http.StatusServiceUnavailable)
+		return
+	}
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		s.mu.Unlock()
@@ -143,6 +154,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, c)
+		delete(s.subscribed, c)
 		s.mu.Unlock()
 	}()
 
@@ -156,18 +168,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if messageType == "" {
 			continue
 		}
-		out, err := json.Marshal(object{
-			"apiName":     apiName,
-			"apiVersion":  apiVersion,
-			"timestamp":   time.Now().UnixMilli(),
-			"messageType": messageType,
-			"requestID":   id,
-			"data":        data,
-		})
-		if err != nil {
-			return
-		}
-		if c.Write(context.Background(), websocket.MessageText, out) != nil {
+		if send(c, messageType, id, data) != nil {
 			return
 		}
 	}
@@ -240,6 +241,13 @@ func (s *Server) answer(c *websocket.Conn, b []byte, plugin *string) (messageTyp
 	}
 	if *plugin == "" { // 種類の誤りより先に見る
 		return fail(8, "Current session is not authenticated.")
+	}
+	if r.MessageType == "EventSubscriptionRequest" {
+		data, errorID, message := s.subscribe(c, r.Data)
+		if errorID != 0 {
+			return fail(errorID, message)
+		}
+		return "EventSubscriptionResponse", r.RequestID, data
 	}
 	data, errorID, message := s.answerScene(*plugin, r.MessageType, r.Data)
 	if errorID != 0 {

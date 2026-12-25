@@ -2,7 +2,7 @@
 
 [VTube Studio](https://denchisoft.com/) の公開APIをGoから使うためのライブラリ(非公式)。
 
-**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、パラメータの操作です。VTube Studio 1.35.10で動くことを確かめました。予定は [docs/decisions.md](docs/decisions.md) にあります。
+**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。通知と再接続のほかは、VTube Studio 1.35.10で動くことを確かめました。予定は [docs/decisions.md](docs/decisions.md) にあります。
 
 ## 使い方
 
@@ -46,6 +46,27 @@ err = hold.Set(vts.Injection{Values: []vts.ParameterValue{
 }})
 ```
 
+通知は、チャネルで受け取ります。
+
+```go
+hotkeys, err := c.SubscribeHotkeyTriggered(ctx, vts.HotkeyFilter{})
+if err != nil {
+	return err
+}
+for e := range hotkeys.Events() { // 登録が終わるとループも終わる
+	fmt.Println(e.Name)
+}
+return hotkeys.Err()
+```
+
+接続するときに `Reconnect` を選ぶと、VTube Studioを起動し直しても、認証、通知、保っている値が自動で続きます。
+
+```go
+c, err := vts.Dial(ctx, &vts.Options{Reconnect: true})
+```
+
+切れたときに待っていた要求は失敗し、自動では送り直しません。つなぎ直しは、`Close` を呼ぶまで続きます。
+
 | したいこと | 関数 |
 |---|---|
 | 今のモデルのホットキーを調べる、実行する | `Hotkeys`、`TriggerHotkey` |
@@ -54,6 +75,8 @@ err = hold.Set(vts.Injection{Values: []vts.ParameterValue{
 | パラメータの値を1回送る、保つ | `InjectParameters`、`HoldParameters` |
 | パラメータと今の値を調べる | `Parameters` |
 | 自分用のパラメータを作る、消す | `CreateParameter`、`DeleteParameter` |
+| 通知を受け取る(モデルの読み込み、ホットキーの実行、試験用) | `SubscribeModelLoaded`、`SubscribeHotkeyTriggered`、`SubscribeTest` |
+| 切れたことと、つなぎ直したことを知る | `StateChanges` |
 
 モデルのLive2Dパラメータ(`ParamAngleX` など)には、直接送れません。最初からあるパラメータか自分で作ったパラメータに送り、VTube Studioの画面でモデルに割り当てます。
 

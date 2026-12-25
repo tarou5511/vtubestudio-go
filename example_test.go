@@ -232,3 +232,63 @@ func ExampleClient_HoldParameters() {
 	fmt.Println("取り合い:", errors.Is(hold.Err(), vts.ErrParameterInUse))
 	// Output: 取り合い: true
 }
+
+func ExampleClient_SubscribeHotkeyTriggered() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	sub, err := c.SubscribeHotkeyTriggered(ctx, vts.HotkeyFilter{Type: "ToggleExpression"})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 本物では、ホットキーが実行されると届く。テストでは Emit で送る。
+	server.Emit("HotkeyTriggeredEvent", map[string]any{
+		"hotkeyID": "h1", "hotkeyName": "Smile", "hotkeyAction": "ToggleExpression", "hotkeyTriggeredByAPI": false,
+	})
+	for e := range sub.Events() {
+		fmt.Println(e.Name, e.Type)
+		if err := sub.Unsubscribe(ctx); err != nil { // Events が閉じ、ループが終わる
+			log.Fatal(err)
+		}
+	}
+	fmt.Println(sub.Err())
+	// Output:
+	// Smile ToggleExpression
+	// <nil>
+}
+
+func ExampleOptions_reconnect() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	ctx := context.Background()
+	c, err := vts.Dial(ctx, &vts.Options{URL: server.URL, Reconnect: true})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer c.Close() // 呼ぶまで、つなぎ直し続ける
+	if _, err := c.Login(ctx, vts.Plugin{Name: "My Plugin", Developer: "My Name"}, ""); err != nil {
+		log.Fatal(err)
+	}
+	sub, err := c.SubscribeModelLoaded(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	server.Disconnect() // VTube Studio が起動し直したことにする
+	for s := range c.StateChanges() {
+		fmt.Println("つながっている:", s.Connected)
+		if s.Connected {
+			break // 認証と通知の登録は、もう終わっている
+		}
+	}
+	server.Emit("ModelLoadedEvent", map[string]any{"modelLoaded": true, "modelName": "Akari", "modelID": "m1"})
+	fmt.Println((<-sub.Events()).ModelName)
+	// Output:
+	// つながっている: false
+	// つながっている: true
+	// Akari
+}
