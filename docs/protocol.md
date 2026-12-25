@@ -92,6 +92,44 @@
 - ファイル名は大文字と小文字を区別する
 - `includeAvailableItemFiles` を `true` にすると、PCのファイルを読むので、VTube Studioが一瞬重くなることがある
 
+## 今のモデル、切り替え、移動
+
+確認日: 2026-12-26(版は上と同じ)
+
+- `CurrentModelRequest`(`data` なし)。読み込みの途中も `modelLoaded` は `false` で、他の項目は空か0になる。`modelLoadTime` と `timeSinceModelLoaded` はミリ秒
+- `modelPosition` は `positionX`、`positionY`(画面の端が -1 と 1)、`rotation`(度。応答ではいつも正)、`size`(-100〜100)
+- `ModelLoadRequest` は `modelID` で切り替える。**空の `modelID` は、今のモデルの取り外しになる**(読み込まれていなければ何もしない)。2秒の間隔が必要で、設定の画面が開いているときと読み込みの途中は失敗する
+- `MoveModelRequest` の必須は `timeInSeconds`(0〜2秒)と `valuesAreRelativeToModel`。省略した `positionX`、`positionY`、`rotation`、`size` は変わらない。位置は -1000〜1000、角度は -360〜360。移動の途中に次を送ると、置き換わる
+- 番号: 150 IDなし、151 IDの形の誤り、152 見つからない、153 間隔が短い、154 今は変えられない、300 モデルなし、301 必須の項目なし、302 範囲外
+- 未確認: 切り替えの応答が、読み込みの前と後のどちらに届くか。ないIDのときの番号(ホットキーの一覧では、実機は152番でなく150番を返した)
+
+## 表情
+
+確認日: 2026-12-26(版は上と同じ)
+
+- `ExpressionStateRequest` は `details`(真偽)と `expressionFile`。ファイル名を省略するか空にすると、すべて返す。`details` が `false` だと `usedInHotkeys` と `parameters` は空
+- `ExpressionActivationRequest` は `expressionFile`、`active`、`fadeTime`(0〜2秒に収められる。省略すると0.25)。無効にするときの時間は、有効にしたときと同じになる
+- 公式は、ホットキーのない表情を利用者が戻せなくなるので、ホットキーでの切り替えを勧めている
+- 番号: 600と650 ファイル名の形の誤り(`.exp3.json` で終わらない)、601と651 見つからない、652 モデルなし
+
+## ArtMeshの一覧と色
+
+確認日: 2026-12-26(版は上と同じ)
+
+- `ArtMeshListRequest`(`data` なし)。`artMeshNames`、`artMeshTags`、`artMeshGroups`(`groupID`、`groupName`、`artMeshNames`)。組のIDは重ならないが、名前は重なることがある
+- `ColorTintRequest` は `colorTint`(`colorR`、`colorG`、`colorB`、`colorA`。どれも必須で0〜255。`mixWithSceneLightingColor` は0〜1で、省略すると1)と `artMeshMatcher`(`tintAll`、`artMeshNumber`、`nameExact`、`nameContains`、`tagExact`、`tagContains`、`artMeshGroupIDExact`。どれも省略でき、どれかに合えば対象になる。大文字と小文字は区別しない)
+- 白(4つとも255)にすると元に戻る。元より明るくはできない。**接続が切れると、その接続で付けた色はすべて元に戻る**
+- 番号: 250 モデルなし、251 色か対象の指定なし、252 色の範囲外
+
+## 今の値と状態
+
+確認日: 2026-12-26(版は上と同じ)
+
+- `ParameterValueRequest` は `name`。応答は一覧の1件と同じ項目。なければ500番
+- `Live2DParameterListRequest`(`data` なし)。公式の文は、モデルがないとき「エラーを返す」と「`modelLoaded` が `false` で一覧は空」の両方を書いている。実機の動きは未確認
+- `FaceFoundRequest` は `found`、`StatisticsRequest` は `uptime`(ミリ秒)など、`VTSFolderInfoRequest` は6つのフォルダの名前。どれも `data` なし
+- `SceneColorOverlayInfoRequest`(`data` なし)。重ねる色は0〜459で、255を超えることがある
+
 ## パラメータの送信
 
 確認日: 2026-12-25(版は上と同じ)
@@ -149,6 +187,19 @@
 | `ModelLoadedEvent` | `modelID`(配列。16進数32文字) | `modelLoaded`、`modelName`、`modelID` |
 | `HotkeyTriggeredEvent` | `onlyForAction`、`ignoreHotkeysTriggeredByAPI` | `hotkeyID`、`hotkeyName`、`hotkeyAction`、`hotkeyFile`、`hotkeyTriggeredByAPI`、`modelID`、`modelName`、`isLive2DItem` |
 | `TestEvent`(毎秒1回) | `testMessageForEvent`(32文字まで) | `yourTestMessage`、`counter`(VTube Studioが起動してからの秒数) |
+
+段階5aで扱う種類(確認日: 2026-12-26):
+
+| 種類 | 設定(どれも省略できる) | 内容 |
+|---|---|---|
+| `TrackingStatusChangedEvent` | なし | `faceFound`、`leftHandFound`、`rightHandFound` |
+| `BackgroundChangedEvent` | なし | `backgroundName` |
+| `ModelConfigChangedEvent` | なし | `modelID`、`modelName`、`hotkeyConfigChanged` |
+| `ModelMovedEvent`(登録した直後と、動いている間は毎フレーム) | なし | `modelID`、`modelName`、`modelPosition` |
+| `ModelOutlineEvent`(毎秒15回) | `draw` | `modelID`、`modelName`、`convexHull`(3点以上)、`convexHullCenter`、`windowSize` |
+| `ModelAnimationEvent` | `ignoreLive2DItems`、`ignoreIdleAnimations` | `animationEventType`(`Start`、`End`、`Custom`)、`animationEventTime`、`animationEventData`、`animationName`、`animationLength`、`isIdleAnimation`、`modelID`、`modelName`、`isLive2DItem` |
+| `PostProcessingEvent` | なし | `currentOnState`、`currentPreset` |
+| `Live2DCubismEditorConnectedEvent`(登録した直後と、変わったとき) | なし | `tryingToConnect`、`connected`、`shouldSendParameters` |
 
 - ホットキーの通知は、APIからの実行でも、Live2Dアイテムのホットキーでも届く。どのアイテムかを示すIDはない
 - 実機: 認証前の登録は8番になる

@@ -1,8 +1,8 @@
 # 設計: VTube Studio クライアント
 
-- 版: 0.12
-- 状態: 合意済み(2026-12-25)
-- 対応する要件: 0.7
+- 版: 0.13
+- 状態: 確認待ち(0.12までは合意済み。段階5aの部分が新しい)
+- 対応する要件: 0.8
 
 ## 使う側のコード
 
@@ -116,6 +116,28 @@ for {
 
 1種類だけなら `for e := range hotkeys.Events()` と書ける。
 
+モデル、表情、色(段階5a):
+
+```go
+if _, err := c.LoadModel(ctx, modelID); err != nil { // Models で調べたID
+	return err
+}
+// 0.5秒かけて、今の位置から右に動かす。ほかは変えない
+err = c.MoveModel(ctx, vts.ModelMove{X: new(0.2), Duration: time.Second / 2, Relative: true})
+
+err = c.SetExpression(ctx, vts.ExpressionChange{File: "EyesCry.exp3.json", Active: true})
+
+// 名前に hair を含むArtMeshを赤くする。白にすると元に戻る
+n, err := c.TintArtMeshes(ctx, vts.Tint{Color: color.NRGBA{255, 0, 0, 255}},
+	vts.ArtMeshMatch{NamesContaining: []string{"hair"}})
+```
+
+専用の関数がない命令は、名前とJSONで送る:
+
+```go
+b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoadedByThisPlugin":true}`))
+```
+
 ## 公開する名前
 
 ### パッケージ `vts`
@@ -164,6 +186,42 @@ for {
 | `(*Subscription[E]) Err() error` | 終わった原因。続いている間と、`Unsubscribe` で終わったときは `nil` | R16.10 |
 | `(*Subscription[E]) Dropped() int` | 受け取りが遅くて捨てた数 | R16.7 |
 | `(*Subscription[E]) Unsubscribe(ctx) error` | 解除する。何度呼んでもよい | R16.5 |
+| `(*Client) CurrentModel(ctx) (ModelInfo, error)` | 今のモデル | R19.1, R19.2 |
+| `ModelInfo{Loaded bool, ID, Name, File, IconFile, Live2DFile string, LoadTime, SinceLoaded time.Duration, Parameters, ArtMeshes int, HasPhysics bool, Textures, TextureSize int, Position ModelPosition}` | `Loaded` が偽なら、ほかはゼロ値 | R19.1, R19.2 |
+| `ModelPosition{X, Y, Rotation, Size float64}` | 画面の端が -1 と 1。角度は度、大きさは -100〜100 | R19.1, R17.10 |
+| `(*Client) LoadModel(ctx, modelID string) (string, error)` | 切り替え、読み込まれたIDを返す | R19.4, R19.5, R19.7 |
+| `(*Client) UnloadModel(ctx) error` | 今のモデルを取り外す | R19.6, R19.7 |
+| `(*Client) MoveModel(ctx, ModelMove) error` | モデルを動かす | R20.1, R20.5 |
+| `ModelMove{X, Y, Rotation, Size *float64, Duration time.Duration, Relative bool}` | `nil` の項目は変えない。`Duration` が0なら、すぐに動く | R20.1, R20.2, R20.3 |
+| `(*Client) Expressions(ctx) (ExpressionList, error)`、`(*Client) ExpressionDetails(ctx) (ExpressionList, error)` | 表情の一覧。`ExpressionDetails` は、ホットキーとパラメータも返す | R21.1, R21.2, R21.4 |
+| `(*Client) Expression(ctx, file string) (Expression, error)` | 1つの表情の、詳しい内容 | R21.3 |
+| `ExpressionList{ModelLoaded bool, ModelName, ModelID string, Expressions []Expression}` | 一覧の結果 | R21.1, R21.4 |
+| `Expression{Name, File string, Active, OffOnRelease, AutoOff bool, Remaining time.Duration, Hotkeys []ExpressionHotkey, Parameters []ExpressionParameter}`、`ExpressionHotkey{ID, Name string}`、`ExpressionParameter{Name string, Value float64}` | 1つの表情 | R21.1, R21.2 |
+| `(*Client) SetExpression(ctx, ExpressionChange) error` | 表情を有効か無効にする | R21.6 |
+| `ExpressionChange{File string, Active bool, Fade *time.Duration}` | `Fade` が `nil` なら送らない(公式の初期値0.25秒) | R21.6, R21.7 |
+| `(*Client) ArtMeshes(ctx) (ArtMeshList, error)` | ArtMeshの一覧 | R22.1, R22.2 |
+| `ArtMeshList{ModelLoaded bool, Names, Tags []string, Groups []ArtMeshGroup}`、`ArtMeshGroup{ID, Name string, ArtMeshes []string}` | 一覧の結果 | R22.1 |
+| `(*Client) TintArtMeshes(ctx, Tint, ArtMeshMatch) (int, error)` | 色を付け、色が付いた数を返す | R22.4 |
+| `Tint{Color color.NRGBA, MixWithLighting *float64}` | 色は標準の `image/color` の型。割合が `nil` なら送らない | R22.4, R22.7 |
+| `ArtMeshMatch{All bool, Numbers []int, Names, NamesContaining, Tags, TagsContaining, GroupIDs []string}` | 対象。どれかに合えば選ばれる。ゼロ値は失敗になる | R22.5, R22.6 |
+| `(*Client) Parameter(ctx, name string) (Parameter, error)` | パラメータ1つ | R23.1 |
+| `(*Client) Live2DParameters(ctx) (Live2DParameterList, error)` | 今のモデルのLive2Dパラメータ | R23.2 |
+| `Live2DParameterList{ModelLoaded bool, ModelName, ModelID string, Parameters []Parameter}` | `Parameter` の `AddedBy` は空 | R23.2 |
+| `(*Client) FaceFound(ctx) (bool, error)` | 顔が見つかっているか | R23.3 |
+| `(*Client) Statistics(ctx) (Statistics, error)` | 動作の情報 | R23.4 |
+| `Statistics{Uptime time.Duration, FPS int, Version string, AllowedPlugins, ConnectedPlugins int, StartedWithSteam bool, WindowWidth, WindowHeight int, Fullscreen bool}` | 結果 | R23.4 |
+| `(*Client) Folders(ctx) (Folders, error)`、`Folders{Models, Backgrounds, Items, Config, Logs, Backup string}` | フォルダの名前 | R23.5 |
+| `(*Client) SceneLighting(ctx) (SceneLighting, error)` | 画面の光の色 | R23.6 |
+| `SceneLighting{Active, ItemsIncluded, WindowCapture bool, Brightness, Boost, Smoothing int, Overlay, Average RGB, Left, Middle, Right LightingPart}`、`LightingPart{Active bool, Color RGB}`、`RGB{R, G, B int}` | 重ねる色は255を超えることがあるので、`image/color` を使わない | R23.6 |
+| `(*Client) Request(ctx, messageType string, data json.RawMessage) (json.RawMessage, error)` | 名前とJSONで要求を送る。`data` が `nil` なら内容なし | R24.1, R24.2 |
+| `(*Client) SubscribeRaw(ctx, eventName string, config json.RawMessage) (*Subscription[json.RawMessage], error)` | 名前とJSONで通知を登録する | R24.5 |
+| `SubscribeTrackingStatus(ctx)`、`SubscribeBackgroundChanged(ctx)`、`SubscribeModelConfigChanged(ctx)`、`SubscribeModelMoved(ctx)`、`SubscribePostProcessing(ctx)`、`SubscribeCubismEditor(ctx)` | 設定のない通知の登録。どれも `*Client` のメソッドで、`*Subscription[下の型]` を返す | R17.7, R17.8, R17.9, R17.10, R17.13, R17.14 |
+| `(*Client) SubscribeModelOutline(ctx, draw bool)` | 輪郭の通知。`draw` が真なら、画面にも描く | R17.11, R17.15 |
+| `(*Client) SubscribeModelAnimation(ctx, AnimationFilter)`、`AnimationFilter{IgnoreItems, IgnoreIdle bool}` | アニメーションの通知 | R17.12, R17.15 |
+| `TrackingStatusEvent{Face, LeftHand, RightHand bool}`、`BackgroundChangedEvent{Name string}`、`ModelConfigChangedEvent{ModelID, ModelName string, HotkeysChanged bool}`、`ModelMovedEvent{ModelID, ModelName string, Position ModelPosition}` | 通知の内容 | R17.7, R17.8, R17.9, R17.10 |
+| `ModelOutlineEvent{ModelID, ModelName string, Points []Point, Center Point, WindowWidth, WindowHeight int}`、`Point{X, Y float64}` | 通知の内容 | R17.11 |
+| `ModelAnimationEvent{Type string, Time time.Duration, Data, Name string, Length time.Duration, Idle bool, ModelID, ModelName string, IsItem bool}` | 通知の内容。`Type` は `Start`、`End`、`Custom` など | R17.12 |
+| `PostProcessingEvent{Active bool, Preset string}`、`CubismEditorEvent{Connecting, Connected, SendingParameters bool}` | 通知の内容 | R17.13, R17.14 |
 | `(*Client) StateChanges() <-chan ConnState` | 切れたことと、つなぎ直したこと。閉じないので、終わりは `Done` で知る | R18.10 |
 | `ConnState{Connected bool, Err error}` | `Err` は切れた原因。つながったときは `nil` | R18.10 |
 | `(*Client) Close() error` | 閉じる。いつも `nil` を返す | R6.3, R6.4, R6.5 |
@@ -178,6 +236,8 @@ for {
 | `ErrAPIDisabled`(1)、`ErrNotAuthenticated`(8)、`ErrPermissionRequired`(9)、`ErrTokenDenied`(50)、`ErrTokenPending`(51) | `errors.Is` で見分ける。`*APIError` の `Is` が番号と対応付ける | R5.2 |
 | `ErrModelNotFound`(150、152)、`ErrHotkeyQueueFull`(200)、`ErrNoModelLoaded`(201)、`ErrHotkeyNotFound`(202)、`ErrHotkeyCooldown`(203)、`ErrHotkeyUnavailable`(205)、`ErrItemNotFound`(207)、`ErrHotkeyUnsupported`(208) | 同じく `errors.Is` で見分ける。公式の一覧では152番だが、実機は150番を返すので、両方を対応付ける | R5.5 |
 | `ErrParameterNotFound`(401、453)、`ErrParameterOwned`(352、402)、`ErrParameterInUse`(454) | 同じく `errors.Is` で見分ける | R5.6 |
+| `ErrNoModelLoaded` に250、300、652、`ErrParameterNotFound` に500を足す | 今ある種類に番号を足す | R5.7 |
+| `ErrModelCooldown`(153)、`ErrModelUnavailable`(154)、`ErrExpressionNotFound`(601、651) | 同じく `errors.Is` で見分ける | R5.8 |
 | `*AuthError{Reason string}` | `authenticated: false` | R4.5 |
 | `ErrUnexpectedResponse` | 応答の形が違う | R5.4 |
 | `ErrDisconnected` | 接続が切れた。つなぎ直している間の要求も、これになる | R6.1, R6.2, R18.8, R18.9 |
@@ -207,6 +267,9 @@ for {
 | `(*Server) Emit(eventName string, data any)` | 登録している接続に通知を送る。`data` はJSONに変えられる値 | R7.19 |
 | `(*Server) Refuse(bool)` | 真なら、新しい接続に返事をせずに切る。偽で元に戻る | R7.21 |
 | `(*Server) RevokeTokens()` | 発行したトークンをすべて無効にする | R7.22 |
+| `Model` に `Position ModelPosition`、`Expressions []Expression`、`ArtMeshes []ArtMesh`、`ArtMeshGroups []ArtMeshGroup`、`Parameters []Parameter` を足す | 今のモデルとして答える内容。項目の意味は `vts` と同じ。`ArtMesh{Name string, Tags []string}` | R7.23 |
+| `(*Server) Respond(messageType string, data any)` | その種類の要求に、指定の内容で答える。`Reset` で戻る。R23.3〜R23.6の値もこれで変える | R7.23, R7.28 |
+| `(*Server) Tints() []Tint`、`Tint{Color color.NRGBA, MixWithLighting *float64, Match ArtMeshMatch}` | 受け取った色と対象を、順にすべて返す。失敗したものは含まない | R7.25 |
 | `(*Server) Disconnect()` | 今ある接続を切る。新しい接続は受ける | R7.5 |
 | `(*Server) Close()` | 終わる | R7.1 |
 
@@ -219,6 +282,8 @@ for {
 段階3の要求も、認証していなければ8番を返す(R7.17)。送信は、値が1つもなければ450番、ないパラメータが1つでもあれば453番を返す(R7.15)。作成と削除では、最初からあるものに354番と403番、ないものの削除に401番を返す。名前や値の範囲の検査、他のプラグインとの取り合い、1秒で元に戻る動きは再現せず、一覧の値は送信で変わらない。必要なら `Fail` で指定する。
 
 通知の登録と解除には、その接続で登録している種類の数と一覧を返し、公式の16種類にない名前には950番を返す(R7.18)。登録は接続ごとに持ち、切れると消える(R7.20)。`Emit` は、登録の絞り込みを見ずに送り、毎秒の試験用の通知も、ホットキーの実行による通知も、自動では送らない。設定の誤り(100000番台)は `Fail` で指定する。
+
+段階5aの要求も、認証していなければ8番を返す(R7.27)。`Fail`、`Silence`、`Respond` は、最後に指定したものが効き、認証の確認より優先する。モデルの切り替えは、ないIDなら150番(実機で確かめて直す)、空のIDなら取り外しとし、2秒の間隔は再現しない。移動は、すぐに終わったものとして位置を変え、角度は0以上360未満に直す。範囲の検査はしない。必須の項目がなければ301番を返す。表情は、ファイル名の形が違えば600番と650番、なければ601番と651番を返す。色は、公式の決まりどおりに対象を数え、対象の指定がなければ251番、色の範囲外なら252番を返す(R7.24, R7.25, R7.26)。動作の情報、フォルダ、光の色、顔は、公式の例と同じ形の決まった値を返す。
 
 `vtstest` は `vts` を使わず、JSONを直接書く。同じ誤りを両方に入れないためで、`vts` のテストからも循環なしで使える。
 
@@ -234,13 +299,16 @@ for {
 | `state.go` | `APIState` |
 | `auth.go` | `Plugin`、`RequestToken`、`Authenticate`、`Login` |
 | `hotkey.go` | ホットキーの一覧と実行 |
-| `model.go`、`item.go` | モデルの一覧、置いたアイテムの一覧 |
+| `model.go`、`item.go` | モデルの一覧、今のモデル、切り替え、移動。置いたアイテムの一覧 |
+| `expression.go`、`artmesh.go`、`status.go` | 表情、ArtMeshの一覧と色、R23.3〜R23.6の値 |
+| `raw.go` | 名前を指定した要求と通知 |
 | `parameter.go` | パラメータの送信、一覧、作成と削除 |
 | `hold.go` | `Hold` |
 | `errors.go` | 失敗の種類、トークンを伏せる処理 |
 | `vtstest/server.go` | 偽のサーバーの接続、認証、失敗の指定 |
 | `vtstest/scene.go` | 偽のサーバーのモデル、アイテム、ホットキー |
 | `vtstest/parameter.go` | 偽のサーバーのパラメータ |
+| `vtstest/model.go` | 偽のサーバーの、段階5aの要求 |
 | `vtstest/event.go` | 偽のサーバーの通知 |
 
 ## 接続(R1)
@@ -311,6 +379,12 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 - パラメータの一覧: `defaultParameters`、`customParameters`、1件ごとの `name` と `value`(R15.2)。他はなければ空か0
 - パラメータの送信、作成、削除: なし。成功の応答の種類だけを確かめる
 
+- 今のモデル: `modelLoaded`。読み込まれていれば `modelID` と `modelPosition` の4つの項目も(R19.3)
+- モデルの切り替え: `modelID`。取り外しと移動、表情の切り替え: なし
+- 表情: `modelLoaded`、`expressions`、1件ごとの `file` と `active`(R21.5)
+- ArtMeshの一覧: `modelLoaded`、`artMeshNames`(R22.3)。色: `matchedArtMeshes`
+- 段階5aの今の値と通知: R23.7とR17.16のとおり
+
 一覧の項目は「ない」ときだけ失敗にし、空の文字は通す。1件のために一覧全体を使えなくしないため。
 
 ## ホットキー(R8〜R11)
@@ -332,6 +406,43 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 - `hotkey` は、空でもそのまま送る(R9.2)
 - 送り直しも、間隔の調整もしない(R9.3, R9.4)。送った後に中断した場合は、実行されることがある。このことを `TriggerHotkey` の説明に書く
 - `onScreenButtonID` が -1 か、ないときは、`Button` を0にする(R8.4)
+
+## モデル、表情、色、今の値(R19〜R23)
+
+どれも「1つの要求の流れ」をそのまま使い、goroutineも状態も増やさない。自動の送り直しも、間隔の調整もしない(R19.7, R20.5)。
+
+| 関数 | 送る `messageType` | 送る `data` |
+|---|---|---|
+| `CurrentModel` | `CurrentModelRequest` | なし |
+| `LoadModel` | `ModelLoadRequest` | `modelID` |
+| `UnloadModel` | 同上 | `modelID` を空にする |
+| `MoveModel` | `MoveModelRequest` | `timeInSeconds`、`valuesAreRelativeToModel`(どちらも、いつも送る)と、`nil` でない `positionX`、`positionY`、`rotation`、`size` |
+| `Expressions` | `ExpressionStateRequest` | `details` を `false` |
+| `ExpressionDetails` | 同上 | `details` を `true` |
+| `Expression` | 同上 | `details` を `true`、`expressionFile` |
+| `SetExpression` | `ExpressionActivationRequest` | `expressionFile`、`active`、`nil` でない `fadeTime` |
+| `ArtMeshes` | `ArtMeshListRequest` | なし |
+| `TintArtMeshes` | `ColorTintRequest` | `colorTint` と、指定された対象だけを入れた `artMeshMatcher` |
+| `Parameter` | `ParameterValueRequest` | `name` |
+| `Live2DParameters` | `Live2DParameterListRequest` | なし |
+| `FaceFound`、`Statistics`、`Folders`、`SceneLighting` | `FaceFoundRequest`、`StatisticsRequest`、`VTSFolderInfoRequest`、`SceneColorOverlayInfoRequest` | なし |
+
+- 空のIDを `LoadModel` に渡すと、送る前に失敗にする(R19.5)。`Expression` の空のファイル名も同じ(R21.3)。公式では、それぞれ「取り外し」と「すべて」の意味になるため
+- `MoveModel` は、4つがすべて `nil` なら、送る前に失敗にする(R20.4)。NaNと無限大は、JSONに変えるときに失敗する。時間は `time.Duration` なので、NaNにも無限大にもならない(R20.4, R21.7)
+- `Expression` は、モデルが読み込まれていなければ `ErrNoModelLoaded` を返す。応答にその表情がなければ `ErrUnexpectedResponse` にする
+- `TintArtMeshes` は、対象のゼロ値を、送る前に失敗にする(R22.6)。空の一覧(`[]string{}`)も「指定なし」とみなす
+- `Tint` のゼロ値は、透明な黒になり、ArtMeshが見えなくなる。このことと、元に戻すには白を指定することを、説明に書く
+- 色は接続に付くので、つなぎ直した後は消えている。`Reconnect` が真でも付け直さない(R22.8)。`StateChanges` を使った付け直し方を説明に書く
+- `ModelMovedEvent` は毎フレーム届くので、受け取りが遅いと256件(約4秒分)で古いものから捨てる。今ある決まり(R16.7)のまま使える
+
+## 名前を指定した要求と通知(R24)
+
+- `Request` は、名前が `Request` で終わり、前に1文字以上あることを確かめてから、同じ流れで送る。`data` は、JSONとして読め、`{` で始まることを確かめる(R24.3)。送るときに空白が詰められることはあるが、値は変わらない(R24.1)
+- `AuthenticationTokenRequest`、`AuthenticationRequest`、`EventSubscriptionRequest` は、大文字と小文字を区別せずに断る(R24.4)
+- 応答は `data` をそのまま返す。応答の種類の確認と `APIError` の扱いは、他の要求と同じ(R24.2)
+- `SubscribeRaw` は、名前が `Event` で終わることと、設定がJSONのオブジェクトであることを確かめ、他の種類と同じ登録を作る(R24.5, R24.6)。設定が `nil` なら `config` を送らない。同じ種類を、専用の関数と両方では登録できない(R16.4)
+- 通知の内容はJSONのまま渡すので、R16.8の「必要な項目」はない。どの内容でも登録は終わらない
+- 利用者の `ctx` の扱い、切断、つなぎ直しも、他の要求と通知と同じ
 
 ## 値を保つ(R13)
 
@@ -500,4 +611,12 @@ pingそのものを5秒以内に書けないときも、切断になる。`coder
 | つなぎ直すたびに新しい `Client` を渡す | 利用者が、使っている場所すべてを入れ替える必要がある |
 | 切れている間の要求をためて、後で送る | 古い操作が、数分後にまとめて実行される |
 | `Done` を、切れるたびに閉じる | 1度しか閉じられない。`Done` の意味が設定で変わる |
+| 残りの命令すべてを `Request` だけで使えるようにする | 項目名の誤りに、ビルドで気づけない。よく使うものには専用の関数を作る |
+| `Request` で、受け取る型を利用者が渡す(`any` に読み込む) | 必要な項目がないことに気づけない。JSONのまま渡せば、確かめ方を利用者が選べる |
+| `LoadModel` の空のIDを、公式と同じく取り外しにする | IDの取り忘れで、配信中のモデルが消える |
+| `MoveModel(ctx, x, y, 角度, 大きさ, 時間)` のように数を並べる | 取り違えてもビルドが通る。「変えない」を表せない |
+| `Expressions(ctx, details bool)` | 呼ぶ所を読んでも、`true` の意味が分からない |
+| 時間を秒の `float64` で受け取る | `time.Duration` なら単位を間違えず、NaNにもならない |
+| つなぎ直した後に、色を付け直す | どの色が今も必要かを、ライブラリは判断できない |
+| `vtstest` に、顔や動作の情報の専用の型を作る | `Respond` で表せる |
 | `vtstest` に許可の結果専用の関数を作る | `Fail` と `Silence` で表せる |
