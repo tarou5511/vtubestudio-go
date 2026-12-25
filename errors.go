@@ -27,7 +27,7 @@ var (
 	ErrModelNotFound = errors.New("vts: model not found")
 	// ErrHotkeyQueueFull は、実行を待つホットキーが多すぎることを示す(200番)。
 	ErrHotkeyQueueFull = errors.New("vts: hotkey queue is full")
-	// ErrNoModelLoaded は、モデルが読み込まれていないことを示す(201番)。
+	// ErrNoModelLoaded は、モデルが読み込まれていないことを示す(201番、250番、300番、652番)。
 	ErrNoModelLoaded = errors.New("vts: no model is loaded")
 	// ErrHotkeyNotFound は、指定したホットキーが対象にないことを示す(202番)。
 	ErrHotkeyNotFound = errors.New("vts: hotkey not found")
@@ -39,7 +39,7 @@ var (
 	ErrItemNotFound = errors.New("vts: item not found")
 	// ErrHotkeyUnsupported は、アイテムでは使えない種類のホットキーであることを示す(208番)。
 	ErrHotkeyUnsupported = errors.New("vts: hotkey type is not supported by items")
-	// ErrParameterNotFound は、指定したパラメータがないことを示す(401番、453番)。
+	// ErrParameterNotFound は、指定したパラメータがないことを示す(401番、453番、500番)。
 	// モデルのLive2Dパラメータを指定したときも、これになる。
 	ErrParameterNotFound = errors.New("vts: parameter not found")
 	// ErrParameterOwned は、ほかのプラグインが作ったパラメータなので、作ることも消すことも
@@ -47,6 +47,13 @@ var (
 	ErrParameterOwned = errors.New("vts: parameter was created by another plugin")
 	// ErrParameterInUse は、ほかのプラグインが操作しているパラメータであることを示す(454番)。
 	ErrParameterInUse = errors.New("vts: parameter is controlled by another plugin")
+	// ErrModelCooldown は、モデルを続けて切り替える間隔(2秒)が短すぎることを示す(153番)。
+	ErrModelCooldown = errors.New("vts: model loading is on cooldown")
+	// ErrModelUnavailable は、設定の画面が開いているか、別の読み込みの途中なので、今はモデルを
+	// 切り替えられないことを示す(154番)。
+	ErrModelUnavailable = errors.New("vts: model cannot be changed right now")
+	// ErrExpressionNotFound は、指定した表情が今のモデルにないことを示す(601番、651番)。
+	ErrExpressionNotFound = errors.New("vts: expression not found")
 )
 
 // APIError は、VTube Studio が返したエラー。
@@ -67,6 +74,8 @@ var kinds = map[int]error{
 	51:  ErrTokenPending,
 	150: ErrModelNotFound, // 公式の一覧では152番だが、実機はこちらを返す
 	152: ErrModelNotFound,
+	153: ErrModelCooldown,
+	154: ErrModelUnavailable,
 	200: ErrHotkeyQueueFull,
 	201: ErrNoModelLoaded,
 	202: ErrHotkeyNotFound,
@@ -74,14 +83,20 @@ var kinds = map[int]error{
 	205: ErrHotkeyUnavailable,
 	207: ErrItemNotFound,
 	208: ErrHotkeyUnsupported,
-	352: ErrParameterOwned,    // 作るとき
-	402: ErrParameterOwned,    // 消すとき
-	401: ErrParameterNotFound, // 消すとき
-	453: ErrParameterNotFound, // 値を送るとき
+	250: ErrNoModelLoaded,      // 色を付けるとき
+	300: ErrNoModelLoaded,      // 動かすとき
+	652: ErrNoModelLoaded,      // 表情を変えるとき
+	601: ErrExpressionNotFound, // 調べるとき
+	651: ErrExpressionNotFound, // 変えるとき
+	352: ErrParameterOwned,     // 作るとき
+	402: ErrParameterOwned,     // 消すとき
+	401: ErrParameterNotFound,  // 消すとき
+	453: ErrParameterNotFound,  // 値を送るとき
+	500: ErrParameterNotFound,  // 1つだけ調べるとき
 	454: ErrParameterInUse,
 }
 
-// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5、R5.6)。
+// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5〜R5.8)。
 func (e *APIError) Is(target error) bool {
 	kind, ok := kinds[e.ID]
 	return ok && target == kind

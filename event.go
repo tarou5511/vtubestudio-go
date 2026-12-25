@@ -154,7 +154,11 @@ func subscribe[E any](ctx context.Context, c *Client, name string, config any, d
 	if err != nil {
 		return nil, subscribeError(err)
 	}
-	r := &registration{c: c, name: name, config: b, busy: make(chan struct{}, 1)}
+	return subscribeJSON(ctx, c, name, b, decode)
+}
+
+func subscribeJSON[E any](ctx context.Context, c *Client, name string, config json.RawMessage, decode func(json.RawMessage) (E, bool)) (*Subscription[E], error) {
+	r := &registration{c: c, name: name, config: config, busy: make(chan struct{}, 1)}
 	events := make(chan E, eventBuffer)
 	r.deliver = func(data json.RawMessage) bool {
 		e, ok := decode(data)

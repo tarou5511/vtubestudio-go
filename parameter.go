@@ -113,6 +113,23 @@ func (c *Client) DeleteParameter(ctx context.Context, name string) error {
 	return err
 }
 
+type parameterData struct {
+	Name    *string  `json:"name"`
+	AddedBy string   `json:"addedBy"`
+	Value   *float64 `json:"value"`
+	Min     float64  `json:"min"`
+	Max     float64  `json:"max"`
+	Default float64  `json:"defaultValue"`
+}
+
+// value は、名前か今の値がなければ偽を返す。
+func (p parameterData) value() (Parameter, bool) {
+	if p.Name == nil || p.Value == nil {
+		return Parameter{}, false
+	}
+	return Parameter{*p.Name, p.AddedBy, *p.Value, p.Min, p.Max, p.Default}, true
+}
+
 // Parameters は、使えるパラメータと、その今の値をすべて返す。
 // 100個を超えるので、毎フレーム呼ぶような使い方には向かない。
 func (c *Client) Parameters(ctx context.Context) (ParameterList, error) {
@@ -120,31 +137,24 @@ func (c *Client) Parameters(ctx context.Context) (ParameterList, error) {
 	if err != nil {
 		return ParameterList{}, err
 	}
-	type parameter struct {
-		Name    *string  `json:"name"`
-		AddedBy string   `json:"addedBy"`
-		Value   *float64 `json:"value"`
-		Min     float64  `json:"min"`
-		Max     float64  `json:"max"`
-		Default float64  `json:"defaultValue"`
-	}
 	var data struct {
-		Default *[]parameter `json:"defaultParameters"`
-		Custom  *[]parameter `json:"customParameters"`
+		Default *[]parameterData `json:"defaultParameters"`
+		Custom  *[]parameterData `json:"customParameters"`
 	}
 	if json.Unmarshal(b, &data) != nil || data.Default == nil || data.Custom == nil {
 		return ParameterList{}, invalidFields("InputParameterList")
 	}
 	var list ParameterList
 	for _, l := range []struct {
-		from []parameter
+		from []parameterData
 		to   *[]Parameter
 	}{{*data.Default, &list.Default}, {*data.Custom, &list.Custom}} {
 		for _, p := range l.from {
-			if p.Name == nil || p.Value == nil {
+			v, ok := p.value()
+			if !ok {
 				return ParameterList{}, invalidFields("InputParameterList")
 			}
-			*l.to = append(*l.to, Parameter{*p.Name, p.AddedBy, *p.Value, p.Min, p.Max, p.Default})
+			*l.to = append(*l.to, v)
 		}
 	}
 	return list, nil
