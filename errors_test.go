@@ -32,7 +32,8 @@ func TestR5_2_R5_5_APIErrorKinds(t *testing.T) {
 		{9, "permission"},
 		{50, "denied"},
 		{51, "pending"},
-		{152, "no such model"},
+		{150, "no such model"}, // 実機が返す番号
+		{152, "no such model"}, // 公式の一覧の番号
 		{200, "queue full"},
 		{201, "no model loaded"},
 		{202, "no such hotkey"},
@@ -41,6 +42,7 @@ func TestR5_2_R5_5_APIErrorKinds(t *testing.T) {
 		{207, "no such item"},
 		{208, "unsupported"},
 		{151, ""},
+		{153, ""},
 		{204, ""},
 		{206, ""},
 		{209, ""},

@@ -22,7 +22,8 @@ var (
 	ErrTokenDenied = errors.New("vts: token request denied by the user")
 	// ErrTokenPending は、別の許可の画面が開いたままであることを示す(51番)。
 	ErrTokenPending = errors.New("vts: another token request is waiting for the user")
-	// ErrModelNotFound は、指定したIDのモデルがないことを示す(152番)。
+	// ErrModelNotFound は、指定したIDのモデルか、指定したファイル名のLive2Dアイテムが
+	// ないことを示す(150番、152番)。
 	ErrModelNotFound = errors.New("vts: model not found")
 	// ErrHotkeyQueueFull は、実行を待つホットキーが多すぎることを示す(200番)。
 	ErrHotkeyQueueFull = errors.New("vts: hotkey queue is full")
@@ -56,6 +57,7 @@ var kinds = map[int]error{
 	9:   ErrPermissionRequired,
 	50:  ErrTokenDenied,
 	51:  ErrTokenPending,
+	150: ErrModelNotFound, // 公式の一覧では152番だが、実機はこちらを返す
 	152: ErrModelNotFound,
 	200: ErrHotkeyQueueFull,
 	201: ErrNoModelLoaded,

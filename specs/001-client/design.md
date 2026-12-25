@@ -1,8 +1,8 @@
 # 設計: VTube Studio クライアント
 
-- 版: 0.7
+- 版: 0.8
 - 状態: 合意済み(2026-12-25)
-- 対応する要件: 0.4
+- 対応する要件: 0.5
 
 ## 使う側のコード
 
@@ -87,7 +87,7 @@ for _, it := range items {
 |---|---|---|
 | `*APIError{ID int, Message string}` | VTube Studioが返したエラー | R5.1, R5.3 |
 | `ErrAPIDisabled`(1)、`ErrNotAuthenticated`(8)、`ErrPermissionRequired`(9)、`ErrTokenDenied`(50)、`ErrTokenPending`(51) | `errors.Is` で見分ける。`*APIError` の `Is` が番号と対応付ける | R5.2 |
-| `ErrModelNotFound`(152)、`ErrHotkeyQueueFull`(200)、`ErrNoModelLoaded`(201)、`ErrHotkeyNotFound`(202)、`ErrHotkeyCooldown`(203)、`ErrHotkeyUnavailable`(205)、`ErrItemNotFound`(207)、`ErrHotkeyUnsupported`(208) | 同じく `errors.Is` で見分ける | R5.5 |
+| `ErrModelNotFound`(150、152)、`ErrHotkeyQueueFull`(200)、`ErrNoModelLoaded`(201)、`ErrHotkeyNotFound`(202)、`ErrHotkeyCooldown`(203)、`ErrHotkeyUnavailable`(205)、`ErrItemNotFound`(207)、`ErrHotkeyUnsupported`(208) | 同じく `errors.Is` で見分ける。公式の一覧では152番だが、実機は150番を返すので、両方を対応付ける | R5.5 |
 | `*AuthError{Reason string}` | `authenticated: false` | R4.5 |
 | `ErrUnexpectedResponse` | 応答の形が違う | R5.4 |
 | `ErrDisconnected` | 接続が切れた | R6.1, R6.2 |
@@ -115,7 +115,7 @@ for _, it := range items {
 
 発行したトークンはサーバーごとに覚え、それ以外には `authenticated: false` を返す(R7.3)。`apiName` と `apiVersion` の誤りには3番と4番を返す。`messageType` がないか知らない種類なら、認証前は8番、認証後は6番と7番を返す。認証の要求にトークン、名前、開発者名がないか空なら、100、101、102番を返す。名前の長さの検査や、名前とトークンの組の照合は、公式の動きが未確認なので作らない。
 
-段階2の要求は、認証していなければ8番を返す(R7.10)。ホットキーは、IDか名前(大文字と小文字を区別しない)が合う最初の1つを実行し、なければ202番を返す(R7.9)。名前が空のものはIDでだけ選べる。順番待ちや間隔の制限は再現せず、`Fail` で指定する。ないファイル名での一覧と、アイテムの一覧に入るモデルの項目は公式に記載がないので、T12で確かめてから決める。
+段階2の要求は、認証していなければ8番を返す(R7.10)。ホットキーは、IDか名前(大文字と小文字を区別しない)が合う最初の1つを実行し、なければ202番を返す(R7.9)。名前が空のものはIDでだけ選べる。順番待ちや間隔の制限は再現せず、`Fail` で指定する。指定にないモデルのIDかファイル名での一覧には150番、置いていないアイテムでの実行には207番を返す(R7.12, R7.13)。アイテムのホットキーは、種類が `Live2D` のものだけで使える。アイテムの一覧では、実機と同じく `modelLoaded` を `false`、`modelID` をファイル名にする。
 
 `vtstest` は `vts` を使わず、JSONを直接書く。同じ誤りを両方に入れないためで、`vts` のテストからも循環なしで使える。
 
@@ -130,7 +130,8 @@ for _, it := range items {
 | `hotkey.go` | ホットキーの一覧と実行 |
 | `model.go`、`item.go` | モデルの一覧、置いたアイテムの一覧 |
 | `errors.go` | 失敗の種類、トークンを伏せる処理 |
-| `vtstest/server.go` | 偽のサーバー |
+| `vtstest/server.go` | 偽のサーバーの接続、認証、失敗の指定 |
+| `vtstest/scene.go` | 偽のサーバーのモデル、アイテム、ホットキー |
 
 ## 接続(R1)
 

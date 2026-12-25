@@ -11,8 +11,11 @@
 //	s.Fail("AuthenticationTokenRequest", 50) // 拒否
 //	s.Silence("AuthenticationTokenRequest")  // 返事をしない
 //
-// 公式文書か本物で確かめた動きだけを持つ。名前の長さの検査や、トークンと名前の
-// 組の照合はしない。
+// モデルとアイテムは SetModels と SetItems で置き、実行されたホットキーは
+// Triggered で調べる。
+//
+// 公式文書か本物で確かめた動きだけを持つ。ホットキーの順番待ち、名前の長さの
+// 検査、トークンと名前の組の照合はしない。
 package vtstest
 
 import (
@@ -43,6 +46,10 @@ type Server struct {
 	conns  map[*websocket.Conn]bool
 	tokens map[string]bool
 	rules  map[string]rule // 普通と違う応答をする要求
+
+	models    []Model
+	items     []Item
+	triggered []Trigger
 }
 
 type rule struct {
@@ -215,11 +222,12 @@ func (s *Server) answer(b []byte, authenticated *bool) (messageType, id string, 
 		}
 		return "AuthenticationResponse", r.RequestID, object{"authenticated": *authenticated, "reason": reason}
 	}
-	switch {
-	case !*authenticated: // 種類の誤りより先に見る
+	if !*authenticated { // 種類の誤りより先に見る
 		return fail(8, "Current session is not authenticated.")
-	case r.MessageType == "":
-		return fail(6, "messageType is missing.")
 	}
-	return fail(7, "Unknown messageType: "+r.MessageType)
+	data, errorID, message := s.answerScene(r.MessageType, r.Data)
+	if errorID != 0 {
+		return fail(errorID, message)
+	}
+	return strings.TrimSuffix(r.MessageType, "Request") + "Response", r.RequestID, data
 }

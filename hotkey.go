@@ -9,7 +9,8 @@ import (
 // HotkeyList は、ホットキーの一覧。
 type HotkeyList struct {
 	// ModelLoaded は、対象のモデルが今読み込まれているか。Client.Hotkeys では、
-	// false は「モデルが読み込まれていない」ことを示す。
+	// false は「モデルが読み込まれていない」ことを示す。Client.ItemHotkeys では、
+	// 画面にあるアイテムでも false になる。
 	ModelLoaded bool
 	ModelName   string
 	ModelID     string
@@ -58,7 +59,8 @@ func (c *Client) ModelHotkeys(ctx context.Context, modelID string) (HotkeyList, 
 }
 
 // ItemHotkeys は、Client.Items で調べたLive2Dアイテムのホットキーを返す。
-// item の FileName だけを使う。
+// item の FileName だけを使う。ないファイルか、Live2D以外のアイテムなら、
+// ErrModelNotFound を含むエラーを返す。
 func (c *Client) ItemHotkeys(ctx context.Context, item Item) (HotkeyList, error) {
 	if item.FileName == "" {
 		return HotkeyList{}, errors.New("vts: HotkeysInCurrentModel: empty item file name")
@@ -103,8 +105,10 @@ func (c *Client) hotkeys(ctx context.Context, target any) (HotkeyList, error) {
 // hotkey には、IDか名前を渡す。名前は大文字と小文字を区別せず、同じ名前が複数
 // あれば、VTube Studio の画面の並びで最初の1つが実行される。
 //
-// 失敗しても送り直さない。同じホットキーを続けて実行すると、ErrHotkeyCooldown に
-// なることがある。ctx の中断や切断で終わったときは、実行されていることもある。
+// VTube Studio は、ホットキーを32個まで順番待ちに入れて1つずつ実行する。結果は、
+// 実行された後に返る。待ちがいっぱいなら ErrHotkeyQueueFull を含むエラーを返す。
+//
+// 失敗しても送り直さない。ctx の中断や切断で終わったときは、実行されていることもある。
 func (c *Client) TriggerHotkey(ctx context.Context, hotkey string) (string, error) {
 	return c.trigger(ctx, triggerRequest{Hotkey: hotkey})
 }
