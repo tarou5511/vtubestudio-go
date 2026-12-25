@@ -16,6 +16,9 @@ type Model struct {
 }
 
 // Item は、画面に置かれたアイテム。ホットキーを使えるのは、Type が Live2D のものだけ。
+//
+// ホットキーの一覧の modelName には、本物ではアイテムの中のモデルの名前が入るが、
+// このサーバーは FileName を返す。
 type Item struct {
 	ID       string // 置いたアイテムごとに違う
 	FileName string
@@ -40,11 +43,14 @@ type Trigger struct {
 }
 
 // SetModels は、使えるモデルを入れ替える。Loaded の最初の1つが今のモデルになる。
-// なければ、モデルが読み込まれていない状態になる。初めはモデルがない。
+// 2つ目からの Loaded は、偽とみなす。なければ、モデルが読み込まれていない状態になる。初めはモデルがない。
 func (s *Server) SetModels(models ...Model) {
 	models = slices.Clone(models)
+	loaded := false
 	for i := range models {
 		models[i].Hotkeys = slices.Clone(models[i].Hotkeys)
+		models[i].Loaded = models[i].Loaded && !loaded
+		loaded = loaded || models[i].Loaded
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -156,8 +162,9 @@ func (s *Server) trigger(hotkey, itemID string) (object, int, string) {
 		}
 		hotkeys = s.models[i].Hotkeys
 	}
+	name := strings.TrimLeft(hotkey, " ") // 実機は、名前の前の空白を無視する
 	i := slices.IndexFunc(hotkeys, func(h Hotkey) bool {
-		return hotkey != "" && (h.ID == hotkey || strings.EqualFold(h.Name, hotkey))
+		return hotkey != "" && h.ID == hotkey || name != "" && strings.EqualFold(h.Name, name)
 	})
 	if i < 0 {
 		return nil, 202, "Hotkey not found."

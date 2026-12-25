@@ -12,9 +12,11 @@ type HotkeyList struct {
 	// false は「モデルが読み込まれていない」ことを示す。Client.ItemHotkeys では、
 	// 画面にあるアイテムでも false になる。
 	ModelLoaded bool
-	ModelName   string
-	ModelID     string
-	Hotkeys     []Hotkey // VTube Studio が返した順
+	// ModelName と ModelID は、対象のモデルの名前とID。Client.ItemHotkeys では、
+	// アイテムの中のモデルの名前と、アイテムのファイル名になる。
+	ModelName string
+	ModelID   string
+	Hotkeys   []Hotkey // VTube Studio が返した順
 }
 
 // Hotkey は、VTube Studio のホットキー。
@@ -102,7 +104,7 @@ func (c *Client) hotkeys(ctx context.Context, target any) (HotkeyList, error) {
 
 // TriggerHotkey は、今のモデルでホットキーを実行し、実行されたホットキーのIDを返す。
 //
-// hotkey には、IDか名前を渡す。名前は大文字と小文字を区別せず、同じ名前が複数
+// hotkey には、IDか名前をUTF-8で渡す。名前は大文字と小文字を区別せず、同じ名前が複数
 // あれば、VTube Studio の画面の並びで最初の1つが実行される。
 //
 // VTube Studio は、ホットキーを32個まで順番待ちに入れて1つずつ実行する。結果は、

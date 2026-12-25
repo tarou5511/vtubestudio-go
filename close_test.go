@@ -130,6 +130,32 @@ func TestR6_3_R6_4_Q3_CloseSilentPeer(t *testing.T) {
 	})
 }
 
+// 前の要求の書き込みが詰まり、送る順番を待っている要求も、閉じるとすぐに終わる。
+func TestR6_3_CloseWhileQueued(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stop := make(chan struct{})
+		t.Cleanup(func() { close(stop) })
+		c := mustDial(t, pipeServer(t, nil, func(*websocket.Conn) { <-stop })) // 読まない
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		start := time.Now()
+		done := make(chan struct{}, 3)
+		for i := range 3 {
+			go func() {
+				if err := ask(ctx, c, i); !errors.Is(err, ErrClosed) || time.Since(start) != 0 {
+					t.Errorf("%v 後に %v", time.Since(start), err)
+				}
+				done <- struct{}{}
+			}()
+		}
+		synctest.Wait()
+		c.Close()
+		for range 3 {
+			<-done
+		}
+	})
+}
+
 // rawPeer は、接続の手順だけを行い、その後のやり取りを h に任せる。
 // websocket を通さないので、close に返事をしない相手を作れる。
 func rawPeer(t *testing.T, h func(net.Conn)) *Options {

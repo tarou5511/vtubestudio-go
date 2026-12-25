@@ -70,6 +70,7 @@ func NewServer() *Server {
 }
 
 // Fail は、messageType の要求に、番号が id の APIError を返すようにする。
+// 認証していない接続でも、8番ではなく id を返す。
 func (s *Server) Fail(messageType string, id int) { s.set(messageType, rule{errorID: id}) }
 
 // Silence は、接続を保ったまま、messageType の要求に応答しないようにする。
@@ -141,7 +142,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
-		messageType, id, data := s.answer(b, &authenticated)
+		messageType, id, data := s.answer(c, b, &authenticated)
 		if messageType == "" {
 			continue
 		}
@@ -163,7 +164,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // answer は、要求への応答を作る。応答しないときは、messageType を空にする。
-func (s *Server) answer(b []byte, authenticated *bool) (messageType, id string, data object) {
+func (s *Server) answer(c *websocket.Conn, b []byte, authenticated *bool) (messageType, id string, data object) {
 	var r request
 	invalid := json.Unmarshal(b, &r) != nil
 	if r.RequestID == "" {
@@ -183,6 +184,9 @@ func (s *Server) answer(b []byte, authenticated *bool) (messageType, id string, 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.conns[c] { // Disconnect の直前に読んだ要求は、実行しない
+		return "", "", nil
+	}
 	if rule, ok := s.rules[r.MessageType]; ok {
 		if rule.silent {
 			return "", "", nil

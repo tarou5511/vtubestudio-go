@@ -42,6 +42,7 @@ func TestR10_3_MissingFields(t *testing.T) {
 	for _, data := range []string{
 		`{"numberOfModels":0}`,
 		`{"availableModels":null}`,
+		`{"availableModels":[{"modelLoaded":true,"modelID":"a","modelName":5}]}`,
 		`{"availableModels":[{"modelLoaded":true,"modelName":"n"}]}`,
 		`{"availableModels":[{"modelLoaded":true,"modelID":"a"},{"modelID":"b","modelName":"n"}]}`,
 		`null`,

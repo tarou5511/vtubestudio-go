@@ -136,3 +136,95 @@ func TestR5_2_E2E_PopupDeny(t *testing.T) {
 	}
 	e2eAuthenticated(t, c, false)
 }
+
+// 準備: アニメーションのホットキーがあるモデルを読み込み、同じくホットキーがある
+// Live2Dアイテムを置く(標準の Akari と live2d_pudding でよい)。
+// 表情は切り替わったまま残るので、アニメーションだけを実行する。
+func TestR8_1_R8_8_R8_9_R9_1_R9_5_R10_1_R11_1_E2E_PopupHotkeys(t *testing.T) {
+	e2eStart(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	c := e2eDial(t)
+	if _, err := c.Login(ctx, vts.Plugin{Name: "許可してください", Developer: "vts E2E"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	animation := func(list vts.HotkeyList) vts.Hotkey {
+		for _, h := range list.Hotkeys {
+			if h.Type == "TriggerAnimation" && h.Name != "" {
+				return h
+			}
+		}
+		t.Fatalf("%s に、名前の付いたアニメーションのホットキーがない", list.ModelName)
+		panic("unreachable")
+	}
+
+	current, err := c.Hotkeys(ctx)
+	if err != nil || !current.ModelLoaded {
+		t.Fatalf("モデルが読み込まれていない: %+v, %v", current, err)
+	}
+	t.Logf("今のモデル: %s、ホットキー%d件", current.ModelName, len(current.Hotkeys))
+
+	models, err := c.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := 0
+	for _, m := range models {
+		list, err := c.ModelHotkeys(ctx, m.ID)
+		if err != nil || list.ModelID != m.ID || list.ModelLoaded != m.Loaded || m.Loaded != (m.ID == current.ModelID) {
+			t.Errorf("%+v の一覧: %+v, %v", m, list, err)
+		}
+		if m.Loaded {
+			loaded++
+		}
+		t.Logf("モデル: %s、読み込み中 %v、ホットキー%d件", m.Name, m.Loaded, len(list.Hotkeys))
+	}
+	if loaded != 1 {
+		t.Errorf("読み込み中のモデルが%d個", loaded)
+	}
+
+	h := animation(current)
+	for _, hotkey := range []string{h.ID, strings.ToUpper(h.Name)} {
+		if id, err := c.TriggerHotkey(ctx, hotkey); err != nil || id != h.ID {
+			t.Errorf("TriggerHotkey(%q) = %q, %v", hotkey, id, err)
+		}
+	}
+
+	items, err := c.Items(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	for _, it := range items {
+		t.Logf("アイテム: %s、%s", it.FileName, it.Type)
+		if it.Type != "Live2D" || ran {
+			continue
+		}
+		list, err := c.ItemHotkeys(ctx, it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := animation(list)
+		if id, err := c.TriggerItemHotkey(ctx, it, h.ID); err != nil || id != h.ID {
+			t.Errorf("TriggerItemHotkey(%q) = %q, %v", h.Name, id, err)
+		}
+		_, err = c.TriggerHotkey(ctx, h.ID) // 今のモデルにはない
+		if !errors.Is(err, vts.ErrHotkeyNotFound) {
+			t.Errorf("今のモデルにないホットキー: %v", err)
+		}
+		ran = true
+	}
+	if !ran {
+		t.Error("Live2Dアイテムが置かれていない")
+	}
+
+	if _, err := c.ModelHotkeys(ctx, "no-such-model"); !errors.Is(err, vts.ErrModelNotFound) {
+		t.Errorf("ないモデル: %v", err)
+	}
+	if _, err := c.ItemHotkeys(ctx, vts.Item{FileName: "no-such-item"}); !errors.Is(err, vts.ErrModelNotFound) {
+		t.Errorf("ないファイル: %v", err)
+	}
+	if _, err := c.TriggerItemHotkey(ctx, vts.Item{ID: "no-such-item"}, h.ID); !errors.Is(err, vts.ErrItemNotFound) {
+		t.Errorf("ないアイテム: %v", err)
+	}
+}

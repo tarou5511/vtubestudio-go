@@ -46,6 +46,7 @@ func TestR11_4_MissingFields(t *testing.T) {
 	for _, data := range []string{
 		`{"itemsInSceneCount":0}`,
 		`{"itemInstancesInScene":null}`,
+		`{"itemInstancesInScene":[{"instanceID":"a","fileName":"f","type":5}]}`,
 		`{"itemInstancesInScene":[{"instanceID":"a","type":"Live2D"}]}`,
 		`{"itemInstancesInScene":[{"instanceID":"a","fileName":"f"},{"fileName":"f","type":"Live2D"}]}`,
 		`null`,

@@ -108,6 +108,7 @@ func TestR8_6_MissingFields(t *testing.T) {
 		`{"modelLoaded":true}`,
 		`{"modelLoaded":true,"availableHotkeys":null}`,
 		`{"modelLoaded":true,"availableHotkeys":[{"hotkeyID":"a"},{"name":"n"}]}`,
+		`{"modelLoaded":true,"availableHotkeys":[{"hotkeyID":"a","name":5}]}`,
 		`null`,
 	} {
 		t.Run(data, func(t *testing.T) {
@@ -206,7 +207,7 @@ func TestR9_1_R9_2_R9_5_Trigger(t *testing.T) {
 }
 
 func TestR5_4_R9_1_TriggerWithoutID(t *testing.T) {
-	for _, data := range []string{`{}`, `null`, `{"hotkeyID":null}`} {
+	for _, data := range []string{`{}`, `null`, `{"hotkeyID":null}`, `{"hotkeyID":5}`} {
 		id, err := respond(t, "HotkeyTriggerResponse", data).TriggerHotkey(t.Context(), "a")
 		if !errors.Is(err, ErrUnexpectedResponse) || id != "" {
 			t.Errorf("%s: got %q, %v", data, id, err)
@@ -274,4 +275,54 @@ func TestR9_4_NoDelay(t *testing.T) {
 			t.Errorf("50回の実行で%d回送った", n)
 		}
 	})
+}
+
+// 前の応答を待たずに、同時に求められたものをすべて送る。
+func TestR9_4_NoQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var sent atomic.Int32
+		c := mustDial(t, pipeServer(t, nil, func(c *websocket.Conn) {
+			for read(c) != nil { // 応答しない
+				sent.Add(1)
+			}
+		}))
+		for range 40 {
+			go c.TriggerHotkey(t.Context(), "a")
+		}
+		synctest.Wait()
+		if n := sent.Load(); n != 40 {
+			t.Errorf("40件のうち%d件しか送っていない", n)
+		}
+		c.Close()
+	})
+}
+
+// どの関数も、応答を待つ間に期限が来たら戻る。
+func TestR2_5_DeadlineForEveryCall(t *testing.T) {
+	for name, call := range map[string]func(context.Context, *Client) error{
+		"Hotkeys":       func(ctx context.Context, c *Client) error { _, err := c.Hotkeys(ctx); return err },
+		"ModelHotkeys":  func(ctx context.Context, c *Client) error { _, err := c.ModelHotkeys(ctx, "a"); return err },
+		"ItemHotkeys":   func(ctx context.Context, c *Client) error { _, err := c.ItemHotkeys(ctx, ribbon); return err },
+		"TriggerHotkey": func(ctx context.Context, c *Client) error { _, err := c.TriggerHotkey(ctx, "a"); return err },
+		"TriggerItemHotkey": func(ctx context.Context, c *Client) error {
+			_, err := c.TriggerItemHotkey(ctx, ribbon, "a")
+			return err
+		},
+		"Models": func(ctx context.Context, c *Client) error { _, err := c.Models(ctx); return err },
+		"Items":  func(ctx context.Context, c *Client) error { _, err := c.Items(ctx); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				stop := make(chan struct{})
+				t.Cleanup(func() { close(stop) })
+				c := mustDial(t, pipeServer(t, nil, func(c *websocket.Conn) { read(c); <-stop }))
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				start := time.Now()
+				if err := call(ctx, c); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != time.Second {
+					t.Errorf("%v 後に %v", time.Since(start), err)
+				}
+			})
+		})
+	}
 }

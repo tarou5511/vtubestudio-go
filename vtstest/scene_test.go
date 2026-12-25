@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -138,10 +139,12 @@ func TestR7_9_R7_11_R7_13_Trigger(t *testing.T) {
 	}{
 		{"by ID", `"hotkeyID":"h3"`, "h3", 0},
 		{"first of the same name, ignoring case", `"hotkeyID":"heart eyes"`, "h1", 0},
+		{"leading space is ignored", `"hotkeyID":"  Heart Eyes"`, "h1", 0}, // 実機で確かめた動き
 		{"no name, by ID", `"hotkeyID":"h2","itemInstanceID":""`, "h2", 0},
 		{"item", `"hotkeyID":"cherry jump","itemInstanceID":"i2"`, "h5", 0},
 		{"unknown", `"hotkeyID":"nothing"`, "", 202},
 		{"empty does not match an empty name", `"hotkeyID":""`, "", 202},
+		{"space does not match an empty name", `"hotkeyID":" "`, "", 202},
 		{"hotkey of another model", `"hotkeyID":"h4"`, "", 202},
 		{"item hotkey on the model", `"hotkeyID":"h5"`, "", 202},
 		{"model hotkey on an item", `"hotkeyID":"h1","itemInstanceID":"i1"`, "", 202},
@@ -159,7 +162,7 @@ func TestR7_9_R7_11_R7_13_Trigger(t *testing.T) {
 		})
 	}
 	// 失敗したものは入らない。
-	want := []Trigger{{"", "h3"}, {"", "h1"}, {"", "h2"}, {"i2", "h5"}}
+	want := []Trigger{{"", "h3"}, {"", "h1"}, {"", "h1"}, {"", "h2"}, {"i2", "h5"}}
 	got := s.Triggered()
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -211,4 +214,82 @@ func TestR7_7_SetCopies(t *testing.T) {
 	models[0].Loaded = false
 	hotkeys[0].ID = "b"
 	wantData(t, ask(t, c, triggerType, `"hotkeyID":"a"`), "HotkeyTriggerResponse", `{"hotkeyID":"a"}`)
+
+	hotkeys = []Hotkey{{ID: "a"}}
+	items := []Item{{ID: "i", Type: "Live2D", Hotkeys: hotkeys}}
+	s.SetItems(items...)
+	items[0].ID = "j"
+	hotkeys[0].ID = "b"
+	wantData(t, ask(t, c, triggerType, `"hotkeyID":"a","itemInstanceID":"i"`), "HotkeyTriggerResponse", `{"hotkeyID":"a"}`)
+}
+
+// 今のモデルは1つだけ。Loaded を2つ指定しても、応答どうしが食い違わない。
+func TestR7_7_OneLoadedModel(t *testing.T) {
+	s, c := scene(t)
+	s.SetModels(Model{ID: "m0"}, Model{ID: "m1", Loaded: true}, Model{ID: "m2", Loaded: true})
+	var loaded []any
+	for _, m := range ask(t, c, modelsType, "").Data["availableModels"].([]any) {
+		if m := m.(map[string]any); m["modelLoaded"] == true {
+			loaded = append(loaded, m["modelID"])
+		}
+	}
+	if !reflect.DeepEqual(loaded, []any{"m1"}) {
+		t.Errorf("読み込み中のモデル = %v", loaded)
+	}
+	if id := ask(t, c, listType, "").Data["modelID"]; id != "m1" {
+		t.Errorf("今のモデル = %v", id)
+	}
+	if a := ask(t, c, listType, `"modelID":"m2"`); a.Data["modelLoaded"] != false {
+		t.Errorf("got %+v", a)
+	}
+}
+
+// 切る直前に届いていた要求を、切った後に実行しない。
+func TestR7_5_R7_11_NothingAfterDisconnect(t *testing.T) {
+	s, _ := scene(t)
+	var conn *websocket.Conn
+	for conn = range s.conns {
+	}
+	s.Disconnect()
+	authenticated := true
+	messageType, _, _ := s.answer(conn, []byte(`{"apiName":"VTubeStudioPublicAPI","apiVersion":"1.0",
+		"messageType":"HotkeyTriggerRequest","data":{"hotkeyID":"h1"}}`), &authenticated)
+	if got := s.Triggered(); messageType != "" || len(got) != 0 {
+		t.Errorf("切った後に %s を返し、%v を実行した", messageType, got)
+	}
+}
+
+// 要求を受けている間に、どの関数を同時に呼んでもよい(go test -race で確かめる)。
+func TestQ2_ConcurrentUse(t *testing.T) {
+	s, c := scene(t)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, f := range []func(){
+		func() { s.SetModels(Model{ID: "m", Loaded: true, Hotkeys: []Hotkey{{ID: "h1"}}}) },
+		func() { s.SetItems(Item{ID: "i", Type: "Live2D"}) },
+		func() { s.Triggered() },
+		func() { s.Fail(modelsType, 1) },
+		func() { s.Silence(itemsType) },
+		func() { s.Reset(modelsType) },
+	} {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					f()
+				}
+			}
+		})
+	}
+	for range 100 {
+		ask(t, c, triggerType, `"hotkeyID":"h1"`)
+		ask(t, c, triggerType, `"hotkeyID":"h1","itemInstanceID":"i"`)
+		ask(t, c, modelsType, "")
+		ask(t, c, listType, "")
+	}
+	close(stop)
+	wg.Wait()
+	s.Disconnect()
 }

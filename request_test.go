@@ -212,6 +212,20 @@ func TestR2_5_CancelOneRequest(t *testing.T) {
 	}
 }
 
+// 同じ要求に応答が2回届いても、読む係は止まらない。
+func TestR2_4_DuplicateResponse(t *testing.T) {
+	c := &Client{pending: map[string]chan response{}}
+	id, _ := c.register()
+	done := make(chan bool, 1)
+	go func() {
+		c.deliver([]byte(`{"requestID":"` + id + `"}`))
+		done <- c.deliver([]byte(`{"requestID":"` + id + `"}`))
+	}()
+	if !await(t, done) {
+		t.Error("読めるJSONが拒まれた")
+	}
+}
+
 // 待つ側がいなくなった直後に応答が届いても、読む係は止まらない。
 func TestR2_5_DeliverWithoutReceiver(t *testing.T) {
 	c := &Client{pending: map[string]chan response{}}
