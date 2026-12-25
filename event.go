@@ -74,6 +74,7 @@ type registration struct {
 	busy chan struct{} // この登録の要求を1つずつ行う(容量1)
 
 	// 以下は c.mu で守る。deliver と finish も、c.mu を持って呼ぶ。
+	session *session // 最初に登録が受け付けられた接続。まだなら nil
 	ended   bool
 	err     error // 終わった原因。Unsubscribe なら nil
 	dropped int
@@ -212,8 +213,10 @@ func (r *registration) start(ctx context.Context) error {
 	if err != nil {
 		r.end(nil, true)
 		r.release()
+		return err
 	}
-	return err
+	r.session = s
+	return nil
 }
 
 // reserve は、r の場所を取る。同じ種類の登録があれば false を返す。

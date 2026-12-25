@@ -96,7 +96,15 @@ func (h *Hold) run(timer *time.Timer) {
 		}
 		timer.Reset(holdInterval)
 		// 応答を待ってから次に進むので、要求がたまらない(R13.5)。
-		if err := h.send(); err != nil {
+		err := h.send()
+		for errors.Is(err, ErrDisconnected) { // つなぎ直すなら、待って続ける(R18.7)
+			if err = h.await(); err != nil {
+				break
+			}
+			timer.Reset(holdInterval)
+			err = h.send()
+		}
+		if err != nil {
 			h.end(err)
 			return
 		}
@@ -115,6 +123,18 @@ func (h *Hold) send() error {
 		return fmt.Errorf("vts: InjectParameterData: %w", ErrNoResponse)
 	}
 	return err
+}
+
+// await は、つなぎ直しを待つ。つなぎ直さないなら、終わった原因を返す。
+func (h *Hold) await() error {
+	err := h.c.awaitSession(h.ctx)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return errHoldStopped
+	case err != nil:
+		return fmt.Errorf("vts: InjectParameterData: %w", err)
+	}
+	return nil
 }
 
 // latest は、今の data を返し、それまでの合図を消す。

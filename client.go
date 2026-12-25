@@ -22,6 +22,10 @@ type Options struct {
 	// URL は接続先。ws:// か wss:// で始まる。空なら ws://localhost:8001。
 	URL string
 
+	// Reconnect が真なら、接続が切れたとき、1秒後に、その後は失敗から5秒ごとに、
+	// Close まで上限なくつなぎ直す。詳しくはパッケージの説明を見る。
+	Reconnect bool
+
 	httpClient *http.Client // テストで通信を差し替える
 }
 
@@ -32,11 +36,17 @@ func (o *Options) url() string {
 	return o.URL
 }
 
-// Client は、VTube Studio への1つの接続。複数のgoroutineから同時に使える。
-// 使い終わったら Close を呼ぶ。
+// Client は、VTube Studio への接続。複数のgoroutineから同時に使える。
+// 使い終わったら Close を呼ぶ。Options.Reconnect が真なら、Close を呼ぶまで、
+// 切れてもつなぎ直し続ける。
 type Client struct {
 	secrets secrets
 	open    func(context.Context) (*session, error) // 新しい接続を作る
+
+	reconnects bool            // 自動でつなぎ直すか
+	life       context.Context // つなぎ直しを Close で中断する
+	stop       context.CancelFunc
+	states     chan ConnState
 
 	done      chan struct{} // 切断か終了で閉じる
 	wg        sync.WaitGroup
@@ -47,12 +57,18 @@ type Client struct {
 	session *session // 今の接続。切れていれば nil
 
 	registrations map[string]*registration // 通知の登録。種類ごとに1つ
+
+	// 以下は、つなぎ直しに使う。
+	login     func(context.Context, *session) error // 最後に成功した認証。トークンを表示から隠すため、関数にする
+	lastLoss  error                                 // 最後に切れた原因
+	connected chan struct{}                         // 次につながると閉じる
+	announced bool                                  // StateChanges で最後に知らせた状態
 }
 
 // Dial は、VTube Studio に接続する。opts が nil なら初期設定を使う。
 //
 // ctx は接続するまでの間だけ使う。接続した後に中断しても、接続は切れない。
-// 失敗しても再試行はしない。
+// 失敗しても再試行はしない。Options.Reconnect が真でも、最初の接続は同じ。
 func Dial(ctx context.Context, opts *Options) (*Client, error) {
 	u, err := url.Parse(opts.url())
 	if err != nil {
@@ -63,15 +79,27 @@ func Dial(ctx context.Context, opts *Options) (*Client, error) {
 		// 形の違うURLでは、パスワードがどこに入るか分からないので、文に載せない。
 		return nil, errors.New("vts: dial: URL must start with ws:// or wss:// and have a host")
 	}
-	c := &Client{secrets: newSecrets(), done: make(chan struct{})}
+	c := &Client{
+		secrets:    newSecrets(),
+		done:       make(chan struct{}),
+		reconnects: opts != nil && opts.Reconnect,
+		states:     make(chan ConnState, stateBuffer),
+		connected:  make(chan struct{}),
+		announced:  true,
+	}
+	c.life, c.stop = context.WithCancel(context.Background())
 	// 関数に閉じ込める。構造体に置くと、表示したときにURLのパスワードが出る。
 	c.open = func(ctx context.Context) (*session, error) { return c.dial(ctx, u, opts) }
 	s, err := c.open(ctx)
 	if err != nil {
+		c.stop()
 		return nil, err
 	}
 	c.session = s
 	c.wg.Go(s.run)
+	if c.reconnects {
+		c.wg.Go(func() { c.keepConnected(s) })
+	}
 	return c, nil
 }
 
@@ -139,6 +167,7 @@ func (c *Client) Close() error {
 		}
 		c.finish(ErrClosed)
 		c.mu.Unlock()
+		c.stop()
 		if s != nil { // なければ先に切れている。片付けは気づいた係が行う
 			s.close()
 		}
@@ -148,10 +177,13 @@ func (c *Client) Close() error {
 }
 
 // Done は、接続が切れたか閉じられたときに閉じるチャネルを返す。
+// Options.Reconnect が真なら、切れただけでは閉じず、Close を呼ぶか、つなぎ直しを
+// やめたときに閉じる。
 func (c *Client) Done() <-chan struct{} { return c.done }
 
 // Err は、接続が終わった原因を返す。接続中は nil。
 // 切れたときは ErrDisconnected、Close で閉じたときは ErrClosed を含む。
+// つなぎ直しの間は nil。トークンが無効でつなぎ直しをやめたときは *AuthError を含む。
 func (c *Client) Err() error {
 	if err := c.cause(); err != nil {
 		return fmt.Errorf("vts: %w", err)
@@ -172,6 +204,9 @@ func (c *Client) current() (*session, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
+	if c.session == nil { // つなぎ直している
+		return nil, c.lastLoss
+	}
 	return c.session, nil
 }
 
@@ -184,18 +219,4 @@ func (c *Client) finish(cause error) {
 			r.end(fmt.Errorf("vts: %w", cause), false)
 		}
 	}
-}
-
-// lost は、s が切れたことを記録する。すでに終わっていれば false を返す。
-//
-// 要求の失敗と Client.Err が食い違わないように、Client も同じロックの中で終わらせる。
-func (c *Client) lost(s *session, cause error) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if s.err != nil {
-		return false
-	}
-	s.end(cause)
-	c.finish(cause)
-	return true
 }

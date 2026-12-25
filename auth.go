@@ -51,9 +51,26 @@ func (c *Client) RequestToken(ctx context.Context, p Plugin) (string, error) {
 // Authenticate は、トークンでこの接続を認証する。接続するたびに必要。
 //
 // トークンが無効なら *AuthError を返す。新しいトークンは求めず、接続も切らない。
+//
+// Options.Reconnect が真なら、つなぎ直したときに、最後に成功した認証をやり直す。
 func (c *Client) Authenticate(ctx context.Context, p Plugin, token string) error {
 	c.secrets.add(token)
-	b, err := c.request(ctx, "AuthenticationRequest", authRequest{p.Name, p.Developer, token})
+	s, err := c.current()
+	if err != nil {
+		return fmt.Errorf("vts: Authentication: %w", err)
+	}
+	r := authRequest{p.Name, p.Developer, token}
+	if err := s.authenticate(ctx, r); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.login = func(ctx context.Context, s *session) error { return s.authenticate(ctx, r) }
+	return nil
+}
+
+func (s *session) authenticate(ctx context.Context, r authRequest) error {
+	b, err := s.request(ctx, "AuthenticationRequest", r)
 	if err != nil {
 		return err
 	}
@@ -65,7 +82,7 @@ func (c *Client) Authenticate(ctx context.Context, p Plugin, token string) error
 		return invalidFields("Authentication")
 	}
 	if !*data.Authenticated {
-		return fmt.Errorf("vts: Authentication: %w", &AuthError{Reason: c.secrets.mask(data.Reason)})
+		return fmt.Errorf("vts: Authentication: %w", &AuthError{Reason: s.c.secrets.mask(data.Reason)})
 	}
 	return nil
 }
