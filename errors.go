@@ -22,6 +22,22 @@ var (
 	ErrTokenDenied = errors.New("vts: token request denied by the user")
 	// ErrTokenPending は、別の許可の画面が開いたままであることを示す(51番)。
 	ErrTokenPending = errors.New("vts: another token request is waiting for the user")
+	// ErrModelNotFound は、指定したIDのモデルがないことを示す(152番)。
+	ErrModelNotFound = errors.New("vts: model not found")
+	// ErrHotkeyQueueFull は、実行を待つホットキーが多すぎることを示す(200番)。
+	ErrHotkeyQueueFull = errors.New("vts: hotkey queue is full")
+	// ErrNoModelLoaded は、モデルが読み込まれていないことを示す(201番)。
+	ErrNoModelLoaded = errors.New("vts: no model is loaded")
+	// ErrHotkeyNotFound は、指定したホットキーが対象にないことを示す(202番)。
+	ErrHotkeyNotFound = errors.New("vts: hotkey not found")
+	// ErrHotkeyCooldown は、同じホットキーを続けて実行する間隔が短すぎることを示す(203番)。
+	ErrHotkeyCooldown = errors.New("vts: hotkey is on cooldown")
+	// ErrHotkeyUnavailable は、設定の画面が開いているなどで、今は実行できないことを示す(205番)。
+	ErrHotkeyUnavailable = errors.New("vts: hotkey cannot be triggered right now")
+	// ErrItemNotFound は、指定したアイテムが画面にないことを示す(207番)。
+	ErrItemNotFound = errors.New("vts: item not found")
+	// ErrHotkeyUnsupported は、アイテムでは使えない種類のホットキーであることを示す(208番)。
+	ErrHotkeyUnsupported = errors.New("vts: hotkey type is not supported by items")
 )
 
 // APIError は、VTube Studio が返したエラー。
@@ -34,21 +50,26 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("VTube Studio error %d: %s", e.ID, e.Message)
 }
 
-// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2)。
+var kinds = map[int]error{
+	1:   ErrAPIDisabled,
+	8:   ErrNotAuthenticated,
+	9:   ErrPermissionRequired,
+	50:  ErrTokenDenied,
+	51:  ErrTokenPending,
+	152: ErrModelNotFound,
+	200: ErrHotkeyQueueFull,
+	201: ErrNoModelLoaded,
+	202: ErrHotkeyNotFound,
+	203: ErrHotkeyCooldown,
+	205: ErrHotkeyUnavailable,
+	207: ErrItemNotFound,
+	208: ErrHotkeyUnsupported,
+}
+
+// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5)。
 func (e *APIError) Is(target error) bool {
-	switch e.ID {
-	case 1:
-		return target == ErrAPIDisabled
-	case 8:
-		return target == ErrNotAuthenticated
-	case 9:
-		return target == ErrPermissionRequired
-	case 50:
-		return target == ErrTokenDenied
-	case 51:
-		return target == ErrTokenPending
-	}
-	return false
+	kind, ok := kinds[e.ID]
+	return ok && target == kind
 }
 
 var (

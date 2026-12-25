@@ -40,6 +40,11 @@ func (c *Client) request(ctx context.Context, messageType string, data any) (jso
 	return r.Data, nil
 }
 
+// invalidFields は、name の応答に、必要な項目がないか型が違うことを示す(R5.4)。
+func invalidFields(name string) error {
+	return fmt.Errorf("vts: %s: %w: missing or invalid fields", name, ErrUnexpectedResponse)
+}
+
 func (c *Client) roundTrip(ctx context.Context, messageType string, data any) (response, error) {
 	if err := c.cause(); err != nil {
 		return response{}, err

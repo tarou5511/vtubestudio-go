@@ -7,13 +7,21 @@ import (
 	"testing"
 )
 
-func TestR5_2_APIErrorKinds(t *testing.T) {
+func TestR5_2_R5_5_APIErrorKinds(t *testing.T) {
 	kinds := map[string]error{
 		"disabled":          ErrAPIDisabled,
 		"not authenticated": ErrNotAuthenticated,
 		"permission":        ErrPermissionRequired,
 		"denied":            ErrTokenDenied,
 		"pending":           ErrTokenPending,
+		"no such model":     ErrModelNotFound,
+		"queue full":        ErrHotkeyQueueFull,
+		"no model loaded":   ErrNoModelLoaded,
+		"no such hotkey":    ErrHotkeyNotFound,
+		"cooldown":          ErrHotkeyCooldown,
+		"unavailable":       ErrHotkeyUnavailable,
+		"no such item":      ErrItemNotFound,
+		"unsupported":       ErrHotkeyUnsupported,
 	}
 	tests := []struct {
 		id   int
@@ -24,6 +32,18 @@ func TestR5_2_APIErrorKinds(t *testing.T) {
 		{9, "permission"},
 		{50, "denied"},
 		{51, "pending"},
+		{152, "no such model"},
+		{200, "queue full"},
+		{201, "no model loaded"},
+		{202, "no such hotkey"},
+		{203, "cooldown"},
+		{205, "unavailable"},
+		{207, "no such item"},
+		{208, "unsupported"},
+		{151, ""},
+		{204, ""},
+		{206, ""},
+		{209, ""},
 		{0, ""},
 		{2, ""},
 		{52, ""},
@@ -42,7 +62,7 @@ func TestR5_2_APIErrorKinds(t *testing.T) {
 }
 
 func TestR5_3_UnknownAPIErrorKeepsDetails(t *testing.T) {
-	for _, id := range []int{0, 99999} {
+	for _, id := range []int{0, 204, 206, 99999} {
 		err := fmt.Errorf("wrapped: %w", &APIError{ID: id, Message: "something new"})
 		var api *APIError
 		if !errors.As(err, &api) || api.ID != id || api.Message != "something new" {

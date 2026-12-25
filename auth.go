@@ -42,7 +42,7 @@ func (c *Client) RequestToken(ctx context.Context, p Plugin) (string, error) {
 		Token string `json:"authenticationToken"`
 	}
 	if json.Unmarshal(b, &data) != nil || data.Token == "" {
-		return "", fmt.Errorf("vts: AuthenticationToken: %w: missing or invalid fields", ErrUnexpectedResponse)
+		return "", invalidFields("AuthenticationToken")
 	}
 	c.secrets.add(data.Token)
 	return data.Token, nil
@@ -62,7 +62,7 @@ func (c *Client) Authenticate(ctx context.Context, p Plugin, token string) error
 		Reason        string `json:"reason"`
 	}
 	if json.Unmarshal(b, &data) != nil || data.Authenticated == nil {
-		return fmt.Errorf("vts: Authentication: %w: missing or invalid fields", ErrUnexpectedResponse)
+		return invalidFields("Authentication")
 	}
 	if !*data.Authenticated {
 		return fmt.Errorf("vts: Authentication: %w", &AuthError{Reason: c.secrets.mask(data.Reason)})

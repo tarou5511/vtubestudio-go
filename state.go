@@ -3,7 +3,6 @@ package vts
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 )
 
 // APIState は、VTube Studio のAPIの状態。
@@ -27,7 +26,7 @@ func (c *Client) APIState(ctx context.Context) (APIState, error) {
 		Authenticated *bool   `json:"currentSessionAuthenticated"`
 	}
 	if json.Unmarshal(b, &data) != nil || data.Active == nil || data.Version == nil || data.Authenticated == nil {
-		return APIState{}, fmt.Errorf("vts: APIState: %w: missing or invalid fields", ErrUnexpectedResponse)
+		return APIState{}, invalidFields("APIState")
 	}
 	return APIState{*data.Active, *data.Version, *data.Authenticated}, nil
 }
