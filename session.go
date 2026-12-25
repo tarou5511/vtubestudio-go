@@ -30,7 +30,8 @@ type session struct {
 	stop context.CancelFunc
 
 	out  chan []byte   // 書く係に渡す要求
-	done chan struct{} // 終わると閉じる
+	done chan struct{} // 切断か終了で閉じる
+	gone chan struct{} // 3つの係がすべて終わると閉じる
 
 	// 以下は c.mu で守る。
 	err     error // 終わった原因。最初の1つだけを残す
@@ -45,6 +46,7 @@ func newSession(c *Client, conn *websocket.Conn, raw net.Conn) *session {
 		raw:     raw,
 		out:     make(chan []byte),
 		done:    make(chan struct{}),
+		gone:    make(chan struct{}),
 		pending: make(map[string]chan response),
 	}
 	s.life, s.stop = context.WithCancel(context.Background())
@@ -53,6 +55,7 @@ func newSession(c *Client, conn *websocket.Conn, raw net.Conn) *session {
 
 // run は、接続の3つの係を動かし、すべて終わるまで待つ。
 func (s *session) run() {
+	defer close(s.gone)
 	var wg sync.WaitGroup
 	wg.Go(s.readLoop)
 	wg.Go(s.writeLoop)

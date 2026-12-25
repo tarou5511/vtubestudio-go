@@ -92,6 +92,9 @@ var (
 	ErrUnexpectedResponse = errors.New("unexpected response")
 	// ErrDisconnected は、接続が切れたことを示す。使い続けるには Dial からやり直す。
 	ErrDisconnected = errors.New("disconnected")
+	// ErrNoResponse は、ライブラリが自分で送った要求に、VTube Studio が応答しないことを示す。
+	// 利用者が ctx を渡す要求では使わない。
+	ErrNoResponse = errors.New("no response from VTube Studio")
 	// ErrClosed は、Client.Close で閉じた後であることを示す。
 	ErrClosed = errors.New("client closed")
 )

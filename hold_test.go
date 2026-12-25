@@ -536,3 +536,55 @@ func (c *Client) waiting() bool {
 	defer c.mu.Unlock()
 	return c.session != nil && len(c.session.pending) > 0
 }
+
+func TestR13_11_NoResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, s := startHold(t, func(n int, c *websocket.Conn, id string) {
+			switch n {
+			case 1:
+				time.Sleep(4900 * ms) // 間に合う
+			case 3:
+				time.Sleep(5100 * ms) // 間に合わない
+			}
+			accepted(c, id)
+		})
+		h := mustHold(t, c, values(1))
+		time.Sleep(5450 * ms)
+		if ended(h) {
+			t.Fatalf("4.9秒の応答で終わった: %v", h.Err())
+		}
+		time.Sleep(300 * ms)
+		h.Set(values(2)) // 5.75秒の時点
+		<-h.Done()
+		if d := time.Since(s.start); d != 10750*ms || !errors.Is(h.Err(), ErrNoResponse) {
+			t.Errorf("%v 後に %v", d, h.Err())
+		}
+		if errors.Is(h.Err(), context.DeadlineExceeded) || errors.Is(h.Err(), ErrDisconnected) {
+			t.Errorf("他の失敗と見分けられない: %v", h.Err())
+		}
+		if err := h.Set(values(3)); !errors.Is(err, ErrNoResponse) {
+			t.Errorf("Set: %v", err)
+		}
+		// 遅れて届いた応答は捨て、接続は使える。
+		if err := c.InjectParameters(t.Context(), values(4)); err != nil {
+			t.Error(err)
+		}
+		wantSent(t, s, sending{0, 1}, sending{500 * ms, 1}, sending{5400 * ms, 1}, sending{5750 * ms, 2}, sending{10850 * ms, 4})
+	})
+}
+
+// 最初の送信は、利用者の ctx だけに従う。
+func TestR13_11_FirstSendWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, s := startHold(t, func(n int, c *websocket.Conn, id string) {
+			if n == 0 {
+				time.Sleep(15 * time.Second)
+			}
+			accepted(c, id)
+		})
+		h := mustHold(t, c, values(1))
+		time.Sleep(ms)
+		h.Stop()
+		wantSent(t, s, sending{0, 1}, sending{15 * time.Second, 1})
+	})
+}

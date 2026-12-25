@@ -290,6 +290,22 @@ func TestQ3_CloseWaitsForGoroutines(t *testing.T) {
 	})
 }
 
+// Close が戻ったとき、接続の3つの係は終わっている。
+func TestQ3_CloseWaitsForSession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for range 100 {
+			c := mustDial(t, pipeServer(t, nil, drain))
+			s := c.session
+			c.Close()
+			select {
+			case <-s.gone:
+			default:
+				t.Fatal("係が残っている")
+			}
+		}
+	})
+}
+
 // 切れたときは、Close を呼ばなくてもgoroutineが残らない。
 func TestQ3_NoLeakAfterDisconnect(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

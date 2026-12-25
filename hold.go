@@ -12,6 +12,9 @@ import (
 // holdInterval は、値を送り直す間隔(R13.2)。1秒送らないと、元の値に戻る。
 const holdInterval = 500 * time.Millisecond
 
+// holdTimeout は、送り直した値への応答を待つ長さ(R13.11)。
+const holdTimeout = 5 * time.Second
+
 var errHoldStopped = errors.New("vts: hold is stopped")
 
 // Hold は、VTube Studio で保っている値。Client.HoldParameters で始める。
@@ -34,8 +37,7 @@ type Hold struct {
 // 送り直しに失敗したときと、接続が終わったときは、保つことをやめる。Hold.Done と
 // Hold.Err で分かる。ほかの Hold は続く。
 //
-// 応答を待つ間は送り直さない。VTube Studio が応答しなくなると、接続が切れるまで
-// 値が戻っていることに気づけない。
+// 応答を待つ間は送り直さない。応答が5秒届かなければ、ErrNoResponse でやめる。
 //
 // Injection.Add も保てる。送り直しても、足した値は積み重ならない。
 //
@@ -94,15 +96,25 @@ func (h *Hold) run(timer *time.Timer) {
 		}
 		timer.Reset(holdInterval)
 		// 応答を待ってから次に進むので、要求がたまらない(R13.5)。
-		if _, err := h.c.request(h.ctx, injectType, h.latest()); err != nil {
-			// h.ctx が終わっていても、届いた失敗と接続の終わりは消さない。
-			if errors.Is(err, context.Canceled) {
-				err = errHoldStopped
-			}
+		if err := h.send(); err != nil {
 			h.end(err)
 			return
 		}
 	}
+}
+
+// send は、今の data を送る。
+func (h *Hold) send() error {
+	ctx, cancel := context.WithTimeout(h.ctx, holdTimeout)
+	defer cancel()
+	_, err := h.c.request(ctx, injectType, h.latest())
+	switch { // 同時に起きても、届いた失敗と接続の終わりは消さない
+	case errors.Is(err, context.Canceled):
+		return errHoldStopped
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("vts: InjectParameterData: %w", ErrNoResponse)
+	}
+	return err
 }
 
 // latest は、今の data を返し、それまでの合図を消す。
