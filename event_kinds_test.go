@@ -76,7 +76,7 @@ var eventKinds = []kind{
 			Position: Point{-0.15343914926052094, 0.34593725204467773}, WindowWidth: 2268, WindowHeight: 1243, ArtMeshes: []ArtMeshHit{
 				{Order: 0, Position: PinPosition{ModelID: "d87b771d2902473bbaa0226d03ef4754", ArtMesh: "hair_right6", Vertices: [3]int{80, 76, 75},
 					Weights: [3]float64{0.4725686013698578, 0.07506437599658966, 0.45236700773239136}}},
-				{Order: 1, Masked: true, Position: PinPosition{ModelID: "d87b771d2902473bbaa0226d03ef4754", ArtMesh: "face_skin", Vertices: [3]int{75, 71, 70},
+				{Order: 5, Masked: true, Position: PinPosition{ModelID: "d87b771d2902473bbaa0226d03ef4754", ArtMesh: "face_skin", Vertices: [3]int{75, 71, 70},
 					Weights: [3]float64{0.3965734839439392, 0.06637920439243317, 0.5370473265647888}}}}},
 		[]string{"modelWasClicked", "mouseButtonID", "clickPosition", "clickPosition.x", "clickPosition.y", "artMeshHits.hitInfo", "artMeshHits.hitInfo.artMeshID",
 			"artMeshHits.hitInfo.vertexID1", "artMeshHits.hitInfo.vertexID2", "artMeshHits.hitInfo.vertexID3",
@@ -86,13 +86,13 @@ var eventKinds = []kind{
 		})},
 }
 
-// 公式の例。ボタンだけ、0でない値にした。
+// 公式の例。ボタンを0でない値にし、重なりの順を、一覧の位置と違う値にした。
 const modelClicked = `{"modelLoaded":true,"loadedModelID":"d87b771d2902473bbaa0226d03ef4754","loadedModelName":"Akari","modelWasClicked":true,
 	"mouseButtonID":2,"clickPosition":{"x":-0.15343914926052094,"y":0.34593725204467773},"windowSize":{"x":2268,"y":1243},"clickedArtMeshCount":2,
 	"artMeshHits":[{"artMeshOrder":0,"isMasked":false,"hitInfo":{"modelID":"d87b771d2902473bbaa0226d03ef4754","artMeshID":"hair_right6",
 	"angle":130.80455017089844,"size":1.0,"vertexID1":80,"vertexID2":76,"vertexID3":75,"vertexWeight1":0.4725686013698578,
 	"vertexWeight2":0.07506437599658966,"vertexWeight3":0.45236700773239136}},
-	{"artMeshOrder":1,"isMasked":true,"hitInfo":{"modelID":"d87b771d2902473bbaa0226d03ef4754","artMeshID":"face_skin",
+	{"artMeshOrder":5,"isMasked":true,"hitInfo":{"modelID":"d87b771d2902473bbaa0226d03ef4754","artMeshID":"face_skin",
 	"angle":63.90638732910156,"size":1.0,"vertexID1":75,"vertexID2":71,"vertexID3":70,"vertexWeight1":0.3965734839439392,
 	"vertexWeight2":0.06637920439243317,"vertexWeight3":0.5370473265647888}}]}`
 

@@ -131,6 +131,12 @@ func TestR5_2_R5_5_R5_6_R5_7_R5_8_R5_9_R5_10_R5_11_APIErrorKinds(t *testing.T) {
 	}
 }
 
+func TestR5_3_NoMessage(t *testing.T) {
+	if got := (&APIError{ID: 900}).Error(); got != "VTube Studio error 900" {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestR5_3_UnknownAPIErrorKeepsDetails(t *testing.T) {
 	for _, id := range []int{0, 204, 206, 99999} {
 		err := fmt.Errorf("wrapped: %w", &APIError{ID: id, Message: "something new"})

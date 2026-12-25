@@ -215,6 +215,10 @@ type ItemImage struct {
 // SkipConfirm が偽なら、利用者が画面で答えるまで戻らない。断られるか時間切れなら
 // ErrItemRejected を含むエラーを返す。ctx を中断するとすぐに戻るが、画面は残るので、その後に
 // 利用者が許すと、アイテムは置かれる。
+//
+// 画像を送り終わるまで、同じ Client のほかの要求は待つ。送るのに5秒以上かかると、接続を確かめる
+// 処理が失敗し、接続が切れることがある。同じPCの VTube Studio ではまず起きないが、遅い回線の
+// 先につなぐなら、画像を小さくする。
 func (c *Client) LoadItemImage(ctx context.Context, image ItemImage, opts ItemOptions) (Item, error) {
 	if len(image.Data) == 0 {
 		return Item{}, errors.New("vts: ItemLoad: the image is empty")

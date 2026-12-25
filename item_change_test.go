@@ -56,6 +56,29 @@ func TestR27_1_R27_2_R27_3_MoveItems(t *testing.T) {
 	}
 }
 
+func TestQ1_TokenNotInMoveError(t *testing.T) {
+	c := respond(t, "ItemMoveResponse", `{"movedItems":[{"itemInstanceID":"`+secret+`","success":false,"errorID":900}]}`)
+	c.secrets.add(secret)
+	_, err := c.MoveItems(t.Context(), ItemMove{ID: secret, X: new(0.0)})
+	if !errors.Is(err, ErrItemNotFound) {
+		t.Error(err)
+	}
+	noSecret(t, err)
+}
+
+func TestR27_1_Easing(t *testing.T) {
+	for easing, want := range map[Easing]string{"": "linear", EaseLinear: "linear", EaseIn: "easeIn", EaseOut: "easeOut", EaseBoth: "easeBoth",
+		EaseOvershoot: "overshoot", EaseZip: "zip"} {
+		m := exchange(t, "ItemMoveResponse", `{"movedItems":[]}`, func(c *Client) {
+			c.MoveItems(t.Context(), ItemMove{X: new(0.0), Easing: easing, Duration: 1500 * time.Microsecond})
+		})
+		item := m["data"].(object)["itemsToMove"].([]any)[0].(object)
+		if item["fadeMode"] != want || item["timeInSeconds"] != 0.0015 {
+			t.Errorf("%q: 送った動き方 = %v、時間 = %v", easing, item["fadeMode"], item["timeInSeconds"])
+		}
+	}
+}
+
 func TestR27_3_SeveralFailures(t *testing.T) {
 	c := respond(t, "ItemMoveResponse", `{"movedItems":[{"itemInstanceID":"a","success":false,"errorID":902},
 		{"itemInstanceID":"b","success":true,"errorID":-1},{"itemInstanceID":"c","success":false,"errorID":903}]}`)
@@ -202,6 +225,8 @@ func TestR29_1_R29_2_R29_3_R29_4_PinItem(t *testing.T) {
 	const itemAngle, itemSize = "RelativeToCurrentItemRotation", "RelativeToCurrentItemSize"
 	position := PinPosition{ModelID: "d87b771d2902473bbaa0226d03ef4754", ArtMesh: "hair_right_4", Vertices: [3]int{17, 9, 55},
 		Weights: [3]float64{0.25928378105163576, 0.6850675940513611, 0.055648624897003177}}
+	both := position
+	both.Random = true
 	provided := object{"modelID": "d87b771d2902473bbaa0226d03ef4754", "artMeshID": "hair_right_4", "vertexID1": 17.0, "vertexID2": 9.0, "vertexID3": 55.0,
 		"vertexWeight1": 0.25928378105163576, "vertexWeight2": 0.6850675940513611, "vertexWeight3": 0.055648624897003177}
 	example := object{"angle": 23.938, "size": 0.33}
@@ -215,6 +240,7 @@ func TestR29_1_R29_2_R29_3_R29_4_PinItem(t *testing.T) {
 		{ItemPin{At: position, Angle: 23.938, AngleFrom: AngleFromModel, Size: 0.33, AbsoluteSize: true}, // 公式の例
 			data("RelativeToModel", "RelativeToWorld", "Provided", example)},
 		{ItemPin{At: position}, data(itemAngle, itemSize, "Provided", provided)},
+		{ItemPin{At: both}, data(itemAngle, itemSize, "Provided", provided)}, // Weights があれば、Random は使わない
 		{ItemPin{At: PinPosition{ArtMesh: "a"}}, data(itemAngle, itemSize, "Center", object{"artMeshID": "a"})},
 		{ItemPin{At: PinPosition{ArtMesh: "a", Random: true}, AngleFrom: AngleFromItem}, data(itemAngle, itemSize, "Random", object{"artMeshID": "a"})},
 		{ItemPin{At: PinPosition{Random: true}, AngleFrom: AngleFromWindow}, data("RelativeToWorld", itemSize, "Random", nil)},

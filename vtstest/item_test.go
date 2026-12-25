@@ -166,13 +166,22 @@ func TestR7_30_Load(t *testing.T) {
 	}
 	s.SetItems()
 	order("", 1)
+	for i := 1; i < 60; i++ {
+		put(t, c, `"fileName":"hat.png"`)
+	}
+	wantError(t, ask(t, c, itemLoadType, `"fileName":"hat.png"`), 754) // 空いている順番がない
+
+	s.SetItems(Item{ID: "jpg", Type: "JPG"})
+	if got := items(t, c)["jpg"]["framerate"]; got != -1.0 {
+		t.Errorf("JPGのコマ数 = %v", got)
+	}
 }
 
 func TestR7_30_Unload(t *testing.T) {
 	s, c := props(t)
 	other := login(t, s, "Other")
 	mine, mine2 := put(t, c, `"fileName":"hat.png"`), put(t, c, `"fileName":"hat.png"`)
-	theirs := put(t, other, `"fileName":"hat.png"`)
+	theirs := put(t, other, `"fileName":"hat.png","unloadWhenPluginDisconnects":true`)
 	unload := func(data string, want ...string) {
 		t.Helper()
 		a := ask(t, c, itemUnloadType, data)
@@ -227,6 +236,18 @@ func TestR7_30_UnloadOnDisconnect(t *testing.T) {
 	})
 }
 
+func TestR7_29_R7_33_SetCopies(t *testing.T) {
+	s, c := props(t)
+	files, names := []ItemFile{{Name: "a.png", Type: "PNG"}}, []string{"Eye"}
+	s.SetItemFiles(files...)
+	s.AnswerSelection(names...)
+	files[0].Name, names[0] = "b.png", "Hair_1"
+	put(t, c, `"fileName":"a.png"`)
+	if got := ask(t, c, selectionType, "").Data["activeArtMeshes"]; !reflect.DeepEqual(got, []any{"Eye"}) {
+		t.Errorf("選んだもの = %v", got)
+	}
+}
+
 func TestR7_30_R7_32_Move(t *testing.T) {
 	_, c := props(t)
 	move := func(list, want string) {
@@ -241,8 +262,11 @@ func TestR7_30_R7_32_Move(t *testing.T) {
 	if got["i1"]["order"] != 5.0 || got["i1"]["flipped"] != true || got["i2"]["order"] != 2.0 || got["i2"]["flipped"] != false {
 		t.Errorf("got %v", got)
 	}
-	move(`{"itemInstanceID":"i1",`+unchanged+`,"order":2}`, `{"itemInstanceID":"i1","success":false,"errorID":902}`)
+	move(`{"itemInstanceID":"i1",`+unchanged+`,"order":2,"setFlip":true,"flip":false}`, `{"itemInstanceID":"i1","success":false,"errorID":902}`)
 	move(`{"itemInstanceID":"i1",`+unchanged+`,"order":31}`, `{"itemInstanceID":"i1","success":false,"errorID":902}`)
+	if got := items(t, c)["i1"]; got["order"] != 5.0 || got["flipped"] != true {
+		t.Errorf("失敗したのに変わった: %v", got)
+	}
 	move(`{"itemInstanceID":"i1",`+unchanged+`,"order":5,"setFlip":true,"flip":false}`, `{"itemInstanceID":"i1",`+ok) // 今と同じ順番
 	if got := items(t, c)["i1"]; got["order"] != 5.0 || got["flipped"] != false {
 		t.Errorf("got %v", got)
@@ -337,6 +361,8 @@ func TestR7_32_Sort(t *testing.T) {
 	want(sort("UseArtMeshID", "none", "UseArtMeshID", "Eye"), false, true)
 	want(sort("Unchanged", "Eye", "Unchanged", "Eye"), false, false)
 	wantError(t, ask(t, c, itemSortType, `"itemInstanceID":"none","setSplitPoint":"Unchanged","setFrontOrder":"Unchanged","setBackOrder":"Unchanged"`), 1250)
+	want(sort("UseSpecialID", "FullyInFront", "Unchanged", ""), true, false)
+	want(sort("Unchanged", "", "UseSpecialID", "FullyInBack"), false, true)
 	wantError(t, sort("Wrong", "", "Unchanged", ""), 1251)
 	wantError(t, sort("UseSpecialID", "Wrong", "Unchanged", ""), 1252)
 	wantError(t, sort("Unchanged", "", "UseSpecialID", "FullyInFront"), 1253)
@@ -449,6 +475,7 @@ func TestR7_33_Selection(t *testing.T) {
 			t.Errorf("%s: 応答した: %+v", data, a)
 		}
 	}
+	want(`"requestedArtMeshCount":-1`, true, `"Hair_1"`, `"hair_2","Eye"`)
 	unanswered(`"requestedArtMeshCount":4`)
 	s.AnswerSelection("Eye", "Hair_1")
 	unanswered(`"requestedArtMeshCount":1`)
@@ -490,7 +517,7 @@ func TestQ2_ConcurrentItems(t *testing.T) {
 			}
 		})
 		wg.Go(func() {
-			for range 20 {
+			for range 500 {
 				s.SetItemFiles(ItemFile{Name: "hat.png", Type: "PNG"})
 				s.AnswerPermission(i%2 == 0)
 				s.AnswerSelection("Eye")

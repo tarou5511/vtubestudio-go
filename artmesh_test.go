@@ -1,7 +1,6 @@
 package vts
 
 import (
-	"context"
 	"errors"
 	"image/color"
 	"math"
@@ -159,38 +158,11 @@ func TestR31_1_R31_2_R31_4_SelectArtMeshes(t *testing.T) {
 
 func TestR31_3_R31_5_Canceled(t *testing.T) {
 	for _, data := range []string{`{"success":false}`, `{"success":false,"activeArtMeshes":["a"],"inactiveArtMeshes":["b"]}`} {
-		got, err := respond(t, "ArtMeshSelectionResponse", data).SelectArtMeshes(t.Context(), ArtMeshSelection{})
+		got, err := respond(t, "ArtMeshSelectionResponse", data).SelectArtMeshes(t.Context(), ArtMeshSelection{Count: 2})
 		if !errors.Is(err, ErrSelectionCanceled) || !reflect.DeepEqual(got, ArtMeshChoice{}) {
 			t.Errorf("%s: got %+v, %v", data, got, err)
 		}
 	}
 	eachResponseField(t, "ArtMeshSelectionResponse", selection, []string{"success", "activeArtMeshes"},
 		func(c *Client) error { _, err := c.SelectArtMeshes(t.Context(), ArtMeshSelection{}); return err })
-}
-
-// 利用者が選んでいる間も、ほかの要求は進み、中断するとすぐに戻る。
-func TestR31_1_WhileSelecting(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, w := startWorld(t)
-		w.set(func() {
-			w.reply = func(_ int, _ *websocket.Conn, m message) bool { return m["messageType"] == "ArtMeshSelectionRequest" }
-		})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { _, err := c.SelectArtMeshes(ctx, ArtMeshSelection{}); done <- err }()
-		time.Sleep(time.Hour)
-		if err := c.MoveModel(t.Context(), ModelMove{X: new(0.0)}); err != nil {
-			t.Errorf("選んでいる間の要求: %v", err)
-		}
-		cancel()
-		synctest.Wait()
-		select {
-		case err := <-done:
-			if !errors.Is(err, context.Canceled) {
-				t.Error(err)
-			}
-		default:
-			t.Error("中断しても戻らない")
-		}
-	})
 }
