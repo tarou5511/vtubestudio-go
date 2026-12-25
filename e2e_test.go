@@ -233,12 +233,17 @@ func TestR8_1_R8_8_R8_9_R9_1_R9_5_R10_1_R11_1_E2E_PopupHotkeys(t *testing.T) {
 func TestR12_1_R13_2_R13_3_R13_6_R14_1_R14_3_R15_1_E2E_PopupParameters(t *testing.T) {
 	e2eStart(t)
 	const plugin, name = "許可してください", "vtsE2ETest"
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	login, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	c := e2eDial(t)
-	if _, err := c.Login(ctx, vts.Plugin{Name: plugin, Developer: "vts E2E"}, ""); err != nil {
+	start := time.Now()
+	if _, err := c.Login(login, vts.Plugin{Name: plugin, Developer: "vts E2E"}, ""); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("許可まで%v", time.Since(start).Round(time.Second))
+	// 許可を待った時間が、ここからの期限を縮めないようにする。
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	find := func(list []vts.Parameter, name string) (vts.Parameter, bool) {
 		for _, p := range list {
 			if p.Name == name {
