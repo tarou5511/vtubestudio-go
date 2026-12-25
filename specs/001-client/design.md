@@ -1,8 +1,8 @@
 # 設計: VTube Studio クライアント
 
-- 版: 0.14
-- 状態: 合意済み(2026-12-26)
-- 対応する要件: 0.8
+- 版: 0.15
+- 状態: 確認待ち(0.14までは合意済み)
+- 対応する要件: 0.9
 
 ## 使う側のコード
 
@@ -138,6 +138,38 @@ n, err := c.TintArtMeshes(ctx, vts.Tint{Color: color.NRGBA{255, 0, 0, 255}},
 b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoadedByThisPlugin":true}`))
 ```
 
+アイテム、追加の許可、ArtMeshの選択(段階5b):
+
+```go
+// 置く。接続が切れると消える。残すには KeepAfterDisconnect を指定する
+item, err := c.LoadItem(ctx, "my_item.png", vts.ItemOptions{X: new(0.5), Size: new(0.3)})
+
+// 手元の画像を置く。初めに許可が必要で、置く前に利用者へ確かめる画面が出る
+if err := c.RequestPermission(ctx, vts.PermissionLoadImages); err != nil {
+	return err // 断られたら ErrPermissionDenied
+}
+item, err = c.LoadItemImage(ctx, vts.ItemImage{FileName: "my-badge.png", Data: png}, vts.ItemOptions{})
+
+// 1秒かけて動かす。変えない項目は書かない
+_, err = c.MoveItems(ctx, vts.ItemMove{ID: item.ID, X: new(0.0), Duration: time.Second, Easing: vts.EaseOut})
+
+// クリックした位置に固定する
+clicks, err := c.SubscribeModelClicked(ctx, true)
+for e := range clicks.Events() {
+	if len(e.ArtMeshes) > 0 {
+		err = c.PinItem(ctx, item.ID, vts.ItemPin{At: e.ArtMeshes[0].Position})
+	}
+}
+
+// 自分が置いたものだけを消す
+_, err = c.UnloadItems(ctx, vts.ItemMatch{Own: true})
+
+// 利用者に3つ選んでもらう。取り消されたら ErrSelectionCanceled
+choice, err := c.SelectArtMeshes(ctx, vts.ArtMeshSelection{Count: 3})
+```
+
+`LoadItem` は `Item` を返すので、そのまま `ItemHotkeys` や `TriggerItemHotkey` に渡せる。
+
 ## 公開する名前
 
 ### パッケージ `vts`
@@ -163,6 +195,33 @@ b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoaded
 | `Model{ID, Name string, Loaded bool}` | モデル | R10.1 |
 | `(*Client) Items(ctx) ([]Item, error)` | 画面に置いたアイテムの一覧 | R11.1, R11.2 |
 | `Item{ID, FileName, Type string}` | 置いたアイテム。種類は `Live2D`、`PNG` など | R11.1, R11.3 |
+| `Item` に `Order int, Censored, Flipped, Locked bool, Smoothing, FrameRate float64, FrameCount, Frame int, Pinned bool, PinnedModelID, PinnedArtMesh, GroupName, SceneName string, FromWorkshop bool` を足す | 置いたアイテムの詳しい情報。動かない画像では、`FrameCount` と `Frame` は -1 で届く | R25.1 |
+| `(*Client) ItemFiles(ctx) ([]ItemFile, error)`、`ItemFile{Name, Type string, Loaded int}` | PCにあるファイルの一覧。VTube Studioが一瞬重くなることがある | R25.2 |
+| `(*Client) ItemSlots(ctx) (ItemSlots, error)`、`ItemSlots{CanLoad bool, Count, Max int, FreeOrders []int}` | 今置けるかと、空いている順番 | R25.3 |
+| `(*Client) LoadItem(ctx, fileName string, ItemOptions) (Item, error)` | 置く。`Item` には `ID` と `FileName` だけが入る | R26.1 |
+| `ItemOptions{X, Y, Size, Rotation, Smoothing *float64, Fade *time.Duration, Order *int, FailIfOrderTaken, Censored, Flipped, Locked, KeepAfterDisconnect bool}` | 置き方。`nil` の項目は送らない | R26.2, R26.3 |
+| `(*Client) LoadItemImage(ctx, ItemImage, ItemOptions) (Item, error)` | 画像のデータを置く | R26.4 |
+| `ItemImage{FileName string, Data []byte, SkipConfirm, AlwaysConfirm bool, ConfirmTimeout time.Duration}` | `SkipConfirm` が真なら確かめない。`AlwaysConfirm` が真なら、前に許した画像も確かめる。`ConfirmTimeout` が0なら時間切れなし | R26.4, R26.5 |
+| `(*Client) UnloadItems(ctx, ItemMatch) ([]Item, error)`、`ItemMatch{Own bool, IDs, FileNames []string, IncludeOthers bool}` | 消して、消されたものを返す。`Own` は、このプラグインが置いたものすべて | R26.6, R26.7, R26.8 |
+| `(*Client) UnloadAllItems(ctx) ([]Item, error)` | 画面のアイテムをすべて消す。利用者が置いたものも消える | R26.8 |
+| `(*Client) MoveItems(ctx, ...ItemMove) ([]ItemMoveResult, error)` | まとめて動かす。1つでも失敗したら、結果とエラーの両方を返す | R27.1, R27.3, R27.4 |
+| `ItemMove{ID string, X, Y, Size, Rotation *float64, Order *int, Flip *bool, Duration time.Duration, Easing Easing, UserCanStop bool}` | `nil` の項目は変えない | R27.1, R27.2 |
+| `Easing`(文字の型)と `EaseLinear`、`EaseIn`、`EaseOut`、`EaseBoth`、`EaseOvershoot`、`EaseZip` | 動き方。空なら `EaseLinear` | R27.1 |
+| `ItemMoveResult{ID string, Err error}` | `Err` は、成功なら `nil`、失敗なら `*APIError` | R27.3 |
+| `(*Client) SortItem(ctx, itemID string, ItemSort) (ItemSortResult, error)` | モデルの部品の間に挟む | R27.5 |
+| `ItemSort{Insert, InsertBack bool, Front, Back ItemLayer, SplitAt string}`、`ItemLayer{ArtMesh string, FullyInFront, FullyBehind bool}` | 挟み方。`ItemLayer` のゼロ値と、空の `SplitAt` は「変えない」 | R27.5 |
+| `ItemSortResult{ModelLoaded bool, ModelID, ModelName string, FrontFound, BackFound bool}` | 挟む先が今のモデルにあったか | R27.5 |
+| `(*Client) ControlItem(ctx, itemID string, ItemControl) (ItemAnimation, error)` | 見た目とアニメーションを変える | R28.1 |
+| `ItemControl{Brightness, Opacity, FrameRate *float64, Frame *int, Play *bool, StopFrames []int}` | `nil` の項目は変えない。`StopFrames` は、`nil` でない空の一覧なら、すべて取り消す | R28.1, R28.2, R28.3 |
+| `ItemAnimation{Frame int, Playing bool}` | 今のコマ。動かない画像では意味がない | R28.1 |
+| `(*Client) PinItem(ctx, itemID string, ItemPin) error`、`(*Client) UnpinItem(ctx, itemID string) error` | 固定する、外す | R29.1, R29.5 |
+| `ItemPin{At PinPosition, Angle float64, AngleFrom AngleBase, Size float64, AbsoluteSize bool}` | ゼロ値の角度と大きさは、今のまま | R29.4 |
+| `PinPosition{ModelID, ArtMesh string, Random bool, Vertices [3]int, Weights [3]float64}` | `Weights` があればその位置、`Random` が真ならでたらめ、どちらもなければ中央。`ArtMesh` が空なら、VTube Studioがでたらめに選ぶ | R29.2, R29.3 |
+| `AngleBase`(文字の型)と `AngleFromItem`、`AngleFromWindow`、`AngleFromModel`、`AngleFromPin` | 角度の基準。空なら `AngleFromItem` | R29.4 |
+| `(*Client) RequestPermission(ctx, name string) error`、定数 `PermissionLoadImages`、`PermissionControlNDI` | 追加の許可を求める。許可されたら `nil` | R30.1, R30.2, R30.4 |
+| `(*Client) Permissions(ctx) ([]Permission, error)`、`Permission{Name string, Granted bool}` | 許可の一覧。画面は出ない | R30.3 |
+| `(*Client) SelectArtMeshes(ctx, ArtMeshSelection) (ArtMeshChoice, error)` | 利用者に選んでもらう | R31.1, R31.3 |
+| `ArtMeshSelection{Count int, Selected []string, Text, Help string}`、`ArtMeshChoice{Selected, Rest []string}` | `Count` が0なら、1個以上の好きな数。空の文は送らない | R31.1, R31.2, R31.4 |
 | `(*Client) InjectParameters(ctx, Injection) error` | 1回だけ送る | R12.1, R12.6 |
 | `Injection{Values []ParameterValue, Add bool, FaceFound *bool}` | 送る内容。`Add` が真なら `add`、偽なら `set`。`FaceFound` が `nil` なら送らない | R12.1, R12.3, R12.4 |
 | `ParameterValue{Name string, Value float64, Weight *float64}` | 1つの値。`Weight` が `nil` なら送らない | R12.1, R12.2 |
@@ -222,6 +281,10 @@ b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoaded
 | `ModelOutlineEvent{ModelID, ModelName string, Points []Point, Center Point, WindowWidth, WindowHeight int}`、`Point{X, Y float64}` | 通知の内容 | R17.11 |
 | `ModelAnimationEvent{Type string, Time time.Duration, Data, Name string, Length time.Duration, Idle bool, ModelID, ModelName string, IsItem bool}` | 通知の内容。`Type` は `Start`、`End`、`Custom` など | R17.12 |
 | `PostProcessingEvent{Active bool, Preset string}`、`CubismEditorEvent{Connecting, Connected, SendingParameters bool}` | 通知の内容 | R17.13, R17.14 |
+| `(*Client) SubscribeItem(ctx, ItemFilter)`、`ItemFilter{IDs, FileNames []string}` | アイテムの通知。ゼロ値なら、すべてのアイテム | R17.17, R17.19 |
+| `ItemEvent{Type, ItemID, FileName string, Position Point}` | 通知の内容。`Type` は届いた文字のまま | R17.17 |
+| `(*Client) SubscribeModelClicked(ctx, onlyModel bool)` | クリックの通知。`onlyModel` が真なら、モデルの上だけ | R17.18, R17.19 |
+| `ModelClickedEvent{ModelLoaded bool, ModelID, ModelName string, OnModel bool, Button int, Position Point, WindowWidth, WindowHeight int, ArtMeshes []ArtMeshHit}`、`ArtMeshHit{Order int, Masked bool, Position PinPosition}` | 通知の内容。`Button` は0が左、1が右、2が中。`ArtMeshes` は、届いた順 | R17.18 |
 | `(*Client) StateChanges() <-chan ConnState` | 切れたことと、つなぎ直したこと。閉じないので、終わりは `Done` で知る | R18.10 |
 | `ConnState{Connected bool, Err error}` | `Err` は切れた原因。つながったときは `nil` | R18.10 |
 | `(*Client) Close() error` | 閉じる。いつも `nil` を返す | R6.3, R6.4, R6.5 |
@@ -238,6 +301,11 @@ b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoaded
 | `ErrParameterNotFound`(401、453)、`ErrParameterOwned`(352、402)、`ErrParameterInUse`(454) | 同じく `errors.Is` で見分ける | R5.6 |
 | `ErrNoModelLoaded` に250、300、652、`ErrParameterNotFound` に500を足す | 今ある種類に番号を足す | R5.7 |
 | `ErrModelCooldown`(153)、`ErrModelUnavailable`(154)、`ErrExpressionNotFound`(601、651) | 同じく `errors.Is` で見分ける | R5.8 |
+| `ErrItemNotFound` に850、900、1050、1250、`ErrNoModelLoaded` に1000、`ErrModelNotFound` に1052を足す | 今ある種類に番号を足す | R5.9 |
+| `ErrItemFileNotFound`(751)、`ErrTooManyItems`(754)、`ErrItemOrderTaken`(756、902)、`ErrItemRejected`(760)、`ErrArtMeshNotFound`(1002、1053) | 同じく `errors.Is` で見分ける | R5.10 |
+| `ErrUnavailable`(753、800、903、1001、1101、1255) | 画面が開いているなどで、今はできない | R5.11 |
+| `ErrPermissionDenied` | 利用者が追加の許可を断った。`ErrPermissionRequired`(9番。許可がないのに使った)とは別 | R30.2 |
+| `ErrSelectionCanceled` | 利用者がArtMeshの選択を取り消した | R31.3 |
 | `*AuthError{Reason string}` | `authenticated: false` | R4.5 |
 | `ErrUnexpectedResponse` | 応答の形が違う | R5.4 |
 | `ErrDisconnected` | 接続が切れた。つなぎ直している間の要求も、これになる | R6.1, R6.2, R18.8, R18.9 |
@@ -270,6 +338,11 @@ b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoaded
 | `Model` に `Position ModelPosition`、`Expressions []Expression`、`ArtMeshes []ArtMesh`、`ArtMeshGroups []ArtMeshGroup`、`Parameters []Parameter` を足す | 今のモデルとして答える内容。項目の意味は `vts` と同じ。`ArtMesh{Name string, Tags []string}` | R7.23 |
 | `(*Server) Respond(messageType string, data any)` | その種類の要求に、指定の内容で答える。`Reset` で戻る。R23.3〜R23.6の値もこれで変える | R7.23, R7.28 |
 | `(*Server) Tints() []Tint`、`Tint{Color color.NRGBA, MixWithLighting *float64, Match ArtMeshMatch}` | 受け取った色と対象を、順にすべて返す。失敗したものは含まない | R7.25 |
+| `Item` に、`vts.Item` と同じ詳しい項目を足す | 置いたアイテムの情報。`FrameCount` が0なら、動かない画像として -1 を返す | R7.30 |
+| `(*Server) SetItemFiles(...ItemFile)`、`ItemFile{Name, Type string}` | PCにあるファイルを入れ替える。初めはない | R7.29 |
+| `(*Server) ItemRequests() []ItemRequest`、`ItemRequest{MessageType string, Data json.RawMessage}` | 受け付けた、アイテムを変える要求を、順にすべて返す | R7.31 |
+| `(*Server) AnswerPermission(grant bool)` | 追加の許可を求められたときの答え。初めは許可する | R7.33 |
+| `(*Server) AnswerSelection(names ...string)`、`(*Server) CancelSelection()` | ArtMeshの選択を求められたときの答え。初めは、先頭から必要な数を選ぶ | R7.33 |
 | `(*Server) Disconnect()` | 今ある接続を切る。新しい接続は受ける | R7.5 |
 | `(*Server) Close()` | 終わる | R7.1 |
 
@@ -285,6 +358,8 @@ b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoaded
 
 段階5aの要求も、認証していなければ8番を返す(R7.27)。`Fail`、`Silence`、`Respond` は、最後に指定したものが効き、認証の確認より優先する。モデルの切り替えは、ないIDなら152番、そのうち16進数32文字でないものは151番(どちらも実機で確かめた)、空のIDなら取り外しとし、2秒の間隔は再現しない。移動は、すぐに終わったものとして位置を変え、角度は0以上360以下に直す(360は、実機と同じく360のまま)。範囲の検査はしない。必須の項目がなければ301番を返す。表情は、ファイル名の形が違えば600番と650番、なければ601番と651番を返す。色は、公式の決まりどおりに対象を数え、色がないか欠けていれば251番、範囲外なら252番を返す。対象の指定が空なら、実機と同じく0個で成功とする(R7.24, R7.25, R7.26)。動作の情報、フォルダ、光の色、顔は、公式の例と同じ形の決まった値を返す。
 
+段階5bの要求も、認証していなければ8番を返す(R7.34)。置くファイルがなければ751番を返す。順番は、指定がないか埋まっていれば、空いている次の順番にする(`failIfOrderTaken` が真なら756番)。大きさ、位置、画像の形式の検査、満杯は再現しない。画像のデータは、許可がなければ9番を返し(R7.33)、許可があれば、確認の画面には「置く」と答えたことにする。断る場合は `Fail("ItemLoadRequest", 760)` を使う。「切れたら消す」指定のものは、置いた接続が切れたら消す(R7.30)。「このプラグインが置いたもの」は、認証したプラグインの名前で見分ける。移動、見た目、並べ方は、一覧に出る項目(順番、反転、コマ数、コマ、固定)だけを反映し、残りは記録だけにする。置いていないIDには、850番、900番、1050番、1250番を返す(R7.32)。
+
 `vtstest` は `vts` を使わず、JSONを直接書く。同じ誤りを両方に入れないためで、`vts` のテストからも循環なしで使える。
 
 ## ファイル
@@ -299,8 +374,10 @@ b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoaded
 | `state.go` | `APIState` |
 | `auth.go` | `Plugin`、`RequestToken`、`Authenticate`、`Login` |
 | `hotkey.go` | ホットキーの一覧と実行 |
-| `model.go`、`item.go` | モデルの一覧、今のモデル、切り替え、移動。置いたアイテムの一覧 |
-| `expression.go`、`artmesh.go`、`status.go` | 表情、ArtMeshの一覧と色、R23.3〜R23.6の値 |
+| `model.go`、`item.go` | モデルの一覧、今のモデル、切り替え、移動。アイテムの一覧、ファイル、置く、消す |
+| `item_change.go` | アイテムの移動、並べ方、見た目、固定 |
+| `permission.go` | 追加の許可 |
+| `expression.go`、`artmesh.go`、`status.go` | 表情、ArtMeshの一覧、色、選択、R23.3〜R23.6の値 |
 | `raw.go` | 名前を指定した要求と通知 |
 | `parameter.go` | パラメータの送信、一覧、作成と削除 |
 | `hold.go` | `Hold` |
@@ -309,6 +386,7 @@ b, err := c.Request(ctx, "ItemUnloadRequest", json.RawMessage(`{"unloadAllLoaded
 | `vtstest/scene.go` | 偽のサーバーのモデル、アイテム、ホットキー |
 | `vtstest/parameter.go` | 偽のサーバーのパラメータ |
 | `vtstest/model.go` | 偽のサーバーの、段階5aの要求 |
+| `vtstest/item.go` | 偽のサーバーの、段階5bの要求 |
 | `vtstest/event.go` | 偽のサーバーの通知 |
 
 ## 接続(R1)
@@ -431,9 +509,39 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 - `MoveModel` は、4つがすべて `nil` なら、送る前に失敗にする(R20.4)。NaNと無限大は、JSONに変えるときに失敗する。時間は `time.Duration` なので、NaNにも無限大にもならない(R20.4, R21.7)
 - `Expression` は、モデルが読み込まれていなければ `ErrNoModelLoaded` を返す。応答にその表情がなければ `ErrUnexpectedResponse` にする
 - `TintArtMeshes` は、対象のゼロ値を、送る前に失敗にする(R22.6)。空の一覧(`[]string{}`)も「指定なし」とみなす
-- `Tint` のゼロ値は、透明な黒になり、ArtMeshが見えなくなる。このことと、元に戻すには白を指定することを、説明に書く
+- `Tint` のゼロ値は、白ではなく、透明な黒になる。このことと、元に戻すには白を指定することを、説明に書く
 - 色は接続に付くので、つなぎ直した後は消えている。`Reconnect` が真でも付け直さない(R22.8)。`StateChanges` を使った付け直し方を説明に書く
 - `ModelMovedEvent` は毎フレーム届くので、受け取りが遅いと256件(約4秒分)で古いものから捨てる。今ある決まり(R16.7)のまま使える
+
+## アイテム、追加の許可、ArtMeshの選択(R25〜R31)
+
+これも「1つの要求の流れ」をそのまま使い、goroutineも状態も増やさない。置いたアイテムをライブラリは覚えないので、つなぎ直した後に置き直さない(R26.9)。
+
+| 関数 | 送る `messageType` | 送る `data` |
+|---|---|---|
+| `Items`、`ItemFiles`、`ItemSlots` | `ItemListRequest` | `include〜` の3つのうち、必要な1つだけを `true` にする(R11.5) |
+| `LoadItem` | `ItemLoadRequest` | `fileName`、`nil` でない `positionX`、`positionY`、`size`、`rotation`、`fadeTime`、`order`、`smoothing` と、いつも送る `failIfOrderTaken`、`censored`、`flipped`、`locked`、`unloadWhenPluginDisconnects` |
+| `LoadItemImage` | 同上 | 上に加えて `customDataBase64`、`customDataAskUserFirst`、`customDataSkipAskingUserIfWhitelisted`、`customDataAskTimer` |
+| `UnloadItems` | `ItemUnloadRequest` | `unloadAllInScene`(いつも `false`)、`unloadAllLoadedByThisPlugin`、`allowUnloadingItemsLoadedByUserOrOtherPlugins`、`instanceIDs`、`fileNames` |
+| `UnloadAllItems` | 同上 | `unloadAllInScene` を `true` |
+| `MoveItems` | `ItemMoveRequest` | `itemsToMove` |
+| `SortItem` | `ItemSortRequest` | 公式の8項目すべて |
+| `ControlItem` | `ItemAnimationControlRequest` | 公式の9項目すべて |
+| `PinItem`、`UnpinItem` | `ItemPinRequest` | 固定では公式の全項目(中央とでたらめでは、頂点と割合を除く)。外すときは `pin` と `itemInstanceID` だけ |
+| `RequestPermission`、`Permissions` | `PermissionRequest` | `requestedPermission`。一覧では空 |
+| `SelectArtMeshes` | `ArtMeshSelectionRequest` | `requestedArtMeshCount` と、空でない `activeArtMeshes`、`textOverride`、`helpOverride` |
+
+- **消える、残る(R26.3):** `KeepAfterDisconnect` のゼロ値は「切れたら消す」。`unloadWhenPluginDisconnects` は、省略したときの動きが書かれていないので、いつも送る
+- **確認の画面(R26.5):** `SkipConfirm` のゼロ値は「確かめる」。`ConfirmTimeout` は、公式が秒数で受け取るので、1秒未満を切り上げた整数で送る。0以下なら -1(時間切れなし)
+- **送る前の失敗:** 対象のない `ItemMatch`(R26.8)、空の画像(R26.4)、0個か65個以上の移動、変える項目のない移動、同じIDの繰り返し、-1000以下の値(R27.4)、変える項目のない `ItemControl` と負の値(R28.3)、空の許可の名前(R30.4)、負の `Count`(R31.4)。`ItemLayer` で2つ以上を指定したときも失敗にする(R27.5)。NaNと無限大は、JSONに変えるときに失敗する(R26.10)
+- **変えない値(R27.2, R28.2):** 移動では -1000、見た目では -1 を送る。省略したときの動きは、移動では書かれていないため
+- **移動の結果(R27.3):** 応答の `errorID` を `*APIError` に変えて `ItemMoveResult.Err` に入れる。全体のエラーは、失敗したものをまとめたもの(`errors.Join`)で、`errors.Is(err, ErrItemNotFound)` のように、どれかの種類に当たるかを調べられる
+- **必要な項目(R25.4, R26.1, R26.6, R27.6, R29.6, R30.5, R31.5):** `ItemFiles` は一覧と `fileName`。`ItemSlots` は `canLoadItemsRightNow` と `availableSpots`。`LoadItem` は `instanceID` と `fileName`。`UnloadItems` は `unloadedItems`。`MoveItems` は `movedItems` と、その `itemInstanceID`、`success`。`SortItem` は `modelLoaded`。`PinItem` は `isPinned` が `true`、`UnpinItem` は `false`。`RequestPermission` は `grantSuccess`、`Permissions` は `permissions` と `name`。`SelectArtMeshes` は `success` と、成功なら `activeArtMeshes`
+- **利用者の答えを待つ3つ**(`LoadItemImage`、`RequestPermission`、`SelectArtMeshes`)は、`ctx` を中断するとすぐに戻るが、VTube Studioの画面は残る。その後に利用者が答えると、許可や画像の配置は実行されうる。このことを説明に書く。待つ間も、同じ接続の他の要求は止まらない(R2.2)
+- **許可(R30.6):** 9番(許可なし)が返っても、自動で許可を求めない。断られたことは `grantSuccess: false` で届くと見て `ErrPermissionDenied` にする。実機(T52)で `APIError` だと分かれば、その番号を対応付ける
+- **画像の大きさ:** 5MBの画像は、Base64で約6.7MBになる。書く係は1本なので、送り終わるまで他の要求は待つ。手元のパソコンの中の通信なので、分けて送ることはしない
+- **クリックから固定(R29.3):** 通知の `hitInfo` を `PinPosition` に変えるので、そのまま `ItemPin.At` に渡せる。`hitInfo` の `angle` と `size` は、公式が「今は意味がない」としているので渡さない
+- **必要な項目が欠けた通知(R17.20)** は、今までの種類と同じ流れで、その登録だけを終わらせる
 
 ## 名前を指定した要求と通知(R24)
 
@@ -618,5 +726,14 @@ pingそのものを5秒以内に書けないときも、切断になる。`coder
 | `Expressions(ctx, details bool)` | 呼ぶ所を読んでも、`true` の意味が分からない |
 | 時間を秒の `float64` で受け取る | `time.Duration` なら単位を間違えず、NaNにもならない |
 | つなぎ直した後に、色を付け直す | どの色が今も必要かを、ライブラリは判断できない |
+| 置いたアイテムを、初めは残す(公式の項目名のとおり) | プラグインが落ちると、画面に残る。公式は片付けるよう求めている |
+| つなぎ直した後に、アイテムを置き直す | 利用者が消したものまで戻る。どれが今も必要かを、ライブラリは判断できない |
+| `LoadItem` で、許可がなければ自動で許可を求める | 予告なしに画面が出る |
+| `MoveItems` が、一部の失敗を結果の中だけで伝える | 結果を見ないコードが、失敗に気づけない |
+| `MoveItem` と `MoveItems` を分ける | 可変長の引数で、どちらも同じ書き方になる |
+| `UnloadItems` の `ItemMatch{}` を「すべて」とする | 指定を忘れると、利用者のアイテムまで消える |
+| 中央、でたらめ、指定の位置を、別々の型か関数にする | クリックの通知の位置を、そのまま渡せなくなる |
+| 許可の拒否と選択の取り消しを、成功の結果の中で伝える | トークンの拒否(`ErrTokenDenied`)と扱いが違ってしまう |
+| `vtstest` で、アイテムの要求を種類ごとの型にして返す | 5種類あり、型が増える。JSONなら公式文書とそのまま比べられる |
 | `vtstest` に、顔や動作の情報の専用の型を作る | `Respond` で表せる |
 | `vtstest` に許可の結果専用の関数を作る | `Fail` と `Silence` で表せる |

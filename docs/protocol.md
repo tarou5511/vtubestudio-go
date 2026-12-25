@@ -138,6 +138,42 @@
 - `FaceFoundRequest` は `found`、`StatisticsRequest` は `uptime`(ミリ秒)など、`VTSFolderInfoRequest` は6つのフォルダの名前。どれも `data` なし
 - `SceneColorOverlayInfoRequest`(`data` なし)。重ねる色は0〜459で、255を超えることがある
 
+## アイテムの操作
+
+確認日: 2026-12-26(版は上と同じ)
+
+- 一覧(`ItemListRequest`)の応答には、置けるか(`canLoadItemsRightNow`)、置ける数の上限、空いている順番(`includeAvailableSpots` が `true` のとき。-30〜30)、PCのファイル(`includeAvailableItemFiles` が `true` のとき。`fileName`、`type`、`loadedCount`)も入る。置いたアイテムの位置と大きさは入らない
+- `ItemLoadRequest` は `fileName` で置き、`instanceID` と `fileName` を返す。`positionX`、`positionY` は -1000〜1000、`size` は0〜1(手で置くと約0.32)、`rotation`、`fadeTime` は0〜2秒、`smoothing` は0〜1。範囲外は757番。`order` が埋まっていると、空いている順番に置かれる。`failIfOrderTaken` が `true` なら756番
+- `unloadWhenPluginDisconnects` を `true` にすると、接続が切れたときに消える。公式は、プラグインが自分のアイテムを片付けるよう求めている
+- 画像のデータは `customDataBase64` で渡す。許可 `LoadCustomImagesAsItems` が必要で、なければ9番。PNG、JPG、GIFで、縦横64〜2048ピクセル、5MB未満、GIFは1024コマまで。`fileName` は英数字とハイフンの8〜32文字で、`.jpg`、`.png`、`.gif` で終わる。応答の `fileName` はVTube Studioが付けた別の名前で、VTube Studioを起動し直すまで使える
+- `customDataAskUserFirst` が `true` なら、利用者に確認の画面を出し、答えるまで応答が来ない。断ると760番。同時に6つまでで、超えると759番。`customDataAskTimer` は秒数で、0以下なら時間切れなし、時間切れは断ったことになる。一度許した画像は、`customDataSkipAskingUserIfWhitelisted` が `true` なら確認しない
+- `ItemUnloadRequest` は `unloadAllInScene`、`unloadAllLoadedByThisPlugin`、`instanceIDs`、`fileNames` で消す。`allowUnloadingItemsLoadedByUserOrOtherPlugins` が `false` なら、利用者や他のプラグインが置いたものは消さない。`unloadAllInScene` が `true` だと、他の項目はすべて無視される。見つからなくても失敗せず、消した一覧が空になる
+- `ItemMoveRequest` は `itemsToMove` に64個まで(超えた分は無視される)。時間は0〜30秒に収められる。`positionX`、`positionY`、`size`、`rotation`、`order` は、-1000以下なら変えない。`setFlip` が `true` のときだけ `flip` が効く。`fadeMode` は `linear`、`easeIn`、`easeOut`、`easeBoth`、`overshoot`、`zip`。応答の `movedItems` に、アイテムごとの `success` と `errorID`(成功なら-1)が入る。一部が失敗しても、`APIError` にはならない
+- `ItemAnimationControlRequest` は、明るさ、不透明度、1秒あたりのコマ数、コマの番号を変える。-1なら変えない。`setAnimationPlayState` が `true` のときだけ `animationPlayState` が、`setAutoStopFrames` が `true` のときだけ `autoStopFrames`(1024個まで。空なら取り消し)が効く。Live2Dのアイテムには使えない(851番)。動かない画像では、明るさと不透明度だけを変えられる(854番)
+- `ItemSortRequest` は、アイテムをモデルの部品の間に挟む。`frontOn`、`backOn`、`setSplitPoint`、`setFrontOrder`、`setBackOrder`(`Unchanged`、`UseArtMeshID`、`UseSpecialID`)と、それぞれの値。後ろ側と分ける位置は、Live2Dのアイテムだけに効く。挟む先のArtMeshがなくても成功し、応答の `loadedModelHadRequestedFrontLayer` と `loadedModelHadRequestedBackLayer` で分かる
+- `ItemPinRequest` は、アイテムを今のモデルに固定する。`pin` が `false` なら外す。`vertexPinType` は `Center`、`Random`、`Provided`(頂点3つと、合わせて1になる割合3つ)。`angleRelativeTo` は `RelativeToWorld`、`RelativeToCurrentItemRotation`、`RelativeToModel`、`RelativeToPinPosition`。`sizeRelativeTo` は `RelativeToWorld`(0〜1)、`RelativeToCurrentItemSize`(-1〜1を足す)。`artMeshID` が空なら、部品はでたらめに選ばれる
+- 番号: 750 ファイル名なし、751 ファイルが見つからない、753 今は置けない、754 満杯、755 順番の誤り、756 順番が埋まっている、757 値の誤り、758 画像の誤り、759 確認の画面が多すぎる、760 利用者が断った、800 今は消せない、850〜854 見た目とアニメーション(850 見つからない)、900 見つからない、901 動き方の誤り、902 順番が埋まっているか誤り、903 今は順番を変えられない、1050 見つからない、1051 角度か大きさの種類の誤り、1052 モデルが違う、1053 ArtMeshがない、1054 位置の誤り、1250 見つからない、1251〜1254 挟み方の誤り、1255 今は変えられない
+- 未確認: `ItemLoadRequest` で省略した項目の値。切れてからアイテムが消えるまでの時間。置いたプラグインが違うアイテムを、`allowUnloadingItemsLoadedByUserOrOtherPlugins` が `false` のまま指定したときの応答
+
+## 追加の許可
+
+確認元の `Permissions/README.md`(`master` の版、確認日: 2026-12-26)。
+
+- `PermissionRequest` の `requestedPermission` に名前を入れると、許可の画面が出る。すでに許可されていれば、画面を出さずにすぐ応答する。空なら、一覧だけを返す
+- 許可は `LoadCustomImagesAsItems`(画像のデータをアイテムとして置く)と `ControlNDISettings`(NDIの設定を変える)の2種類
+- 応答は `grantSuccess`、`requestedPermission`、`permissions`(すべての許可の `name` と `granted`)
+- 番号: 1100 知らない許可、1101 今は求められない(設定の画面が開いている)、1102 許可のファイルの問題
+- 未確認: 利用者が断ったときの応答(`grantSuccess: false` か、`APIError` か)
+
+## ArtMeshを選んでもらう画面
+
+確認日: 2026-12-26(版は上と同じ)
+
+- `ArtMeshSelectionRequest` は `requestedArtMeshCount`(0以下なら1個以上の好きな数)、`activeArtMeshes`(初めから選んでおくもの)、`textOverride` と `helpOverride`(4〜1024文字。外れると、失敗せずに初めの文になる)。利用者が答えるまで応答が来ない
+- 応答は `success`(取り消すと `false`)、`activeArtMeshes`(選んだもの)、`inactiveArtMeshes`(残り)
+- 番号: 1000 モデルなし、1001 ほかの画面が開いている、1002 初めから選んでおくArtMeshがない、1003 初めから選んでおくものが多すぎる
+- 画面をAPIから閉じる方法は書かれていない
+
 ## パラメータの送信
 
 確認日: 2026-12-25(版は上と同じ)
@@ -209,6 +245,16 @@
 | `PostProcessingEvent` | なし | `currentOnState`、`currentPreset` |
 | `Live2DCubismEditorConnectedEvent`(登録した直後と、変わったとき) | なし | `tryingToConnect`、`connected`、`shouldSendParameters` |
 
+段階5bで扱う種類(確認日: 2026-12-26):
+
+| 種類 | 設定(どれも省略できる) | 内容 |
+|---|---|---|
+| `ItemEvent` | `itemInstanceIDs`、`itemFileNames`(一部を含めば一致。両方あれば、どちらかに合うもの) | `itemEventType`、`itemInstanceID`、`itemFileName`、`itemPosition` |
+| `ModelClickedEvent` | `onlyClicksOnModel` | `modelLoaded`、`loadedModelID`、`loadedModelName`、`modelWasClicked`、`mouseButtonID`(0 左、1 右、2 中)、`clickPosition`、`windowSize`、`clickedArtMeshCount`、`artMeshHits`(`artMeshOrder`(0が一番手前)、`isMasked`、`hitInfo`) |
+
+- `ItemEvent` の種類は、公式の説明では `Added`、`Removed`、`DroppedPinned`、`DroppedUnpinned`、`Clicked`、`Locked`、`Unlocked` だが、公式の例では `ItemClicked` になっている。どちらが届くかは未確認
+- `hitInfo` は `ItemPinRequest` の `pinInfo` と同じ形で、そのまま固定する位置に使える。`angle` と `size` は、今は意味がない
+- 未確認: `onlyClicksOnModel` を省略したときの動き
 - ホットキーの通知は、APIからの実行でも、Live2Dアイテムのホットキーでも届く。どのアイテムかを示すIDはない
 - 実機: 認証前の登録は8番になる
 - 実機(2026-12-26): `eventName` は大文字と小文字を区別しない(`testevent` で登録でき、応答と通知は `TestEvent` になる)。要求の `messageType` は区別し、違うと7番になる。`ParameterValueRequest` の `name` は区別しない
