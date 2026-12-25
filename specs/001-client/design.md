@@ -1,8 +1,8 @@
 # 設計: VTube Studio クライアント
 
-- 版: 0.6
+- 版: 0.7
 - 状態: 合意済み(2026-12-25)
-- 対応する要件: 0.3
+- 対応する要件: 0.4
 
 ## 使う側のコード
 
@@ -26,6 +26,32 @@ state, err := c.APIState(ctx)
 
 `Login` は、失敗したときも「次に使うべきトークン」を返す。上の順番で書けば、新しいトークンを失わず、通信の失敗で保存済みのトークンを消すこともない。
 
+ホットキー(段階2):
+
+```go
+// 今のモデル
+list, err := c.Hotkeys(ctx)
+for _, h := range list.Hotkeys {
+	fmt.Println(h.Name, h.Type)
+}
+_, err = c.TriggerHotkey(ctx, "Smile") // IDでも名前でもよい
+
+// 他のモデル(一覧だけ)
+models, err := c.Models(ctx)
+list, err = c.ModelHotkeys(ctx, models[0].ID)
+
+// 画面に置いたLive2Dアイテム
+items, err := c.Items(ctx)
+for _, it := range items {
+	if it.Type == "Live2D" {
+		list, err = c.ItemHotkeys(ctx, it)
+		_, err = c.TriggerItemHotkey(ctx, it, list.Hotkeys[0].ID)
+	}
+}
+```
+
+一覧はファイル名、実行は置いたアイテムのIDで指定する決まりなので、アイテムは `Item` のまま渡す。利用者が2つを取り違えることがない。
+
 ## 公開する名前
 
 ### パッケージ `vts`
@@ -40,6 +66,17 @@ state, err := c.APIState(ctx)
 | `(*Client) RequestToken(ctx, Plugin) (string, error)` | トークンを求める | R4.1 |
 | `(*Client) Authenticate(ctx, Plugin, token string) error` | 認証だけを行う | R4.4, R4.5, R4.6 |
 | `(*Client) Login(ctx, Plugin, saved string) (string, error)` | まとめて認証 | R4.7, R4.8, R4.9, R4.10 |
+| `(*Client) Hotkeys(ctx) (HotkeyList, error)` | 今のモデルのホットキー | R8.1, R8.3 |
+| `(*Client) ModelHotkeys(ctx, modelID string) (HotkeyList, error)` | 指定したモデルのホットキー | R8.8 |
+| `(*Client) ItemHotkeys(ctx, Item) (HotkeyList, error)` | Live2Dアイテムのホットキー。`FileName` を使う | R8.9 |
+| `HotkeyList{ModelLoaded bool, ModelName, ModelID string, Hotkeys []Hotkey}` | 一覧の結果 | R8.2, R8.3 |
+| `Hotkey{ID, Name, Type, Description, File string, Button int}` | `Button` は1〜8。割り当てがなければ0 | R8.2, R8.4, R8.5 |
+| `(*Client) TriggerHotkey(ctx, hotkey string) (string, error)` | 今のモデルで実行する。IDか名前を渡し、実行されたIDを受け取る | R9.1, R9.2 |
+| `(*Client) TriggerItemHotkey(ctx, Item, hotkey string) (string, error)` | アイテムで実行する。`Item` の `ID` を使う | R9.5 |
+| `(*Client) Models(ctx) ([]Model, error)` | 使えるモデルの一覧 | R10.1, R10.2 |
+| `Model{ID, Name string, Loaded bool}` | モデル | R10.1 |
+| `(*Client) Items(ctx) ([]Item, error)` | 画面に置いたアイテムの一覧 | R11.1, R11.2 |
+| `Item{ID, FileName, Type string}` | 置いたアイテム。種類は `Live2D`、`PNG` など | R11.1, R11.3 |
 | `(*Client) Close() error` | 閉じる。いつも `nil` を返す | R6.3, R6.4, R6.5 |
 | `(*Client) Done() <-chan struct{}` | 切断か終了で閉じるチャネル | R6.8 |
 | `(*Client) Err() error` | 切断か終了の原因。接続中は `nil` | R6.8 |
@@ -50,6 +87,7 @@ state, err := c.APIState(ctx)
 |---|---|---|
 | `*APIError{ID int, Message string}` | VTube Studioが返したエラー | R5.1, R5.3 |
 | `ErrAPIDisabled`(1)、`ErrNotAuthenticated`(8)、`ErrPermissionRequired`(9)、`ErrTokenDenied`(50)、`ErrTokenPending`(51) | `errors.Is` で見分ける。`*APIError` の `Is` が番号と対応付ける | R5.2 |
+| `ErrModelNotFound`(152)、`ErrHotkeyQueueFull`(200)、`ErrNoModelLoaded`(201)、`ErrHotkeyNotFound`(202)、`ErrHotkeyCooldown`(203)、`ErrHotkeyUnavailable`(205)、`ErrItemNotFound`(207)、`ErrHotkeyUnsupported`(208) | 同じく `errors.Is` で見分ける | R5.5 |
 | `*AuthError{Reason string}` | `authenticated: false` | R4.5 |
 | `ErrUnexpectedResponse` | 応答の形が違う | R5.4 |
 | `ErrDisconnected` | 接続が切れた | R6.1, R6.2 |
@@ -65,12 +103,19 @@ state, err := c.APIState(ctx)
 | `(*Server) Fail(messageType string, id int)` | その種類の要求に `APIError` を返す | R7.2, R7.4 |
 | `(*Server) Silence(messageType string)` | その種類の要求に応答しない | R7.2, R7.6 |
 | `(*Server) Reset(messageType string)` | 普通の応答に戻す | R7.2 |
+| `(*Server) SetModels(...Model)` | モデルを入れ替える。`Loaded` の最初の1つが今のモデル。なければ「読み込まれていない」 | R7.7, R7.8, R7.12 |
+| `(*Server) SetItems(...Item)` | 置いたアイテムを入れ替える | R7.7, R7.13 |
+| `Model{ID, Name string, Loaded bool, Hotkeys []Hotkey}`、`Item{ID, FileName, Type string, Hotkeys []Hotkey}`、`Hotkey{ID, Name, Type, Description, File string, Button int}` | 指定する中身。項目の意味は `vts` と同じ | R7.7 |
+| `(*Server) Triggered() []Trigger` | 実行したホットキーを、順にすべて返す | R7.11 |
+| `Trigger{ItemID, HotkeyID string}` | `ItemID` が空なら、今のモデル | R7.11 |
 | `(*Server) Disconnect()` | 今ある接続を切る。新しい接続は受ける | R7.5 |
 | `(*Server) Close()` | 終わる | R7.1 |
 
 許可の結果は、初めは「許可」。拒否は `Fail("AuthenticationTokenRequest", 50)`、返事をしない場合は `Silence("AuthenticationTokenRequest")` で指定する(R7.2)。
 
 発行したトークンはサーバーごとに覚え、それ以外には `authenticated: false` を返す(R7.3)。`apiName` と `apiVersion` の誤りには3番と4番を返す。`messageType` がないか知らない種類なら、認証前は8番、認証後は6番と7番を返す。認証の要求にトークン、名前、開発者名がないか空なら、100、101、102番を返す。名前の長さの検査や、名前とトークンの組の照合は、公式の動きが未確認なので作らない。
+
+段階2の要求は、認証していなければ8番を返す(R7.10)。ホットキーは、IDか名前(大文字と小文字を区別しない)が合う最初の1つを実行し、なければ202番を返す(R7.9)。名前が空のものはIDでだけ選べる。順番待ちや間隔の制限は再現せず、`Fail` で指定する。ないファイル名での一覧と、アイテムの一覧に入るモデルの項目は公式に記載がないので、T12で確かめてから決める。
 
 `vtstest` は `vts` を使わず、JSONを直接書く。同じ誤りを両方に入れないためで、`vts` のテストからも循環なしで使える。
 
@@ -82,6 +127,8 @@ state, err := c.APIState(ctx)
 | `request.go` | 要求と応答の形、応答の対応付け |
 | `state.go` | `APIState` |
 | `auth.go` | `Plugin`、`RequestToken`、`Authenticate`、`Login` |
+| `hotkey.go` | ホットキーの一覧と実行 |
+| `model.go`、`item.go` | モデルの一覧、置いたアイテムの一覧 |
 | `errors.go` | 失敗の種類、トークンを伏せる処理 |
 | `vtstest/server.go` | 偽のサーバー |
 
@@ -133,6 +180,32 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 - トークン: `authenticationToken`(空の文字も「ない」とみなす)
 - 認証: `authenticated`。`reason` はなくてもよい
 - エラー: `errorID`。`message` はなくてもよい
+- ホットキーの一覧: `modelLoaded`、`availableHotkeys`、1件ごとの `hotkeyID`(R8.6)。他はなければ空か0(R8.7)
+- ホットキーの実行: `hotkeyID`
+- モデルの一覧: `availableModels`、1件ごとの `modelID` と `modelLoaded`(R10.3)
+- アイテムの一覧: `itemInstancesInScene`、1件ごとの `instanceID` と `fileName`(R11.4)
+
+一覧の項目は「ない」ときだけ失敗にし、空の文字は通す。1件のために一覧全体を使えなくしないため。
+
+## ホットキー(R8〜R11)
+
+どれも、上の「1つの要求の流れ」をそのまま使う。goroutineや状態は増えない。
+
+| 関数 | 送る `messageType` | 送る `data` |
+|---|---|---|
+| `Hotkeys` | `HotkeysInCurrentModelRequest` | なし |
+| `ModelHotkeys` | 同上 | `modelID` だけ |
+| `ItemHotkeys` | 同上 | `live2DItemFileName` だけ |
+| `TriggerHotkey` | `HotkeyTriggerRequest` | `hotkeyID` だけ |
+| `TriggerItemHotkey` | 同上 | `hotkeyID` と `itemInstanceID` |
+| `Models` | `AvailableModelsRequest` | なし |
+| `Items` | `ItemListRequest` | `includeItemInstancesInScene` だけ `true`。`includeAvailableItemFiles` と `includeAvailableSpots` は `false`(R11.5) |
+
+- 対象ごとに関数を分けたので、モデルとアイテムの両方は指定できない(R8.10)
+- 対象のIDかファイル名が空なら、送る前に失敗を返す(R8.11, R9.6)。公式では、空は「今のモデル」の意味になるため
+- `hotkey` は、空でもそのまま送る(R9.2)
+- 送り直しも、間隔の調整もしない(R9.3, R9.4)。送った後に中断した場合は、実行されることがある。このことを `TriggerHotkey` の説明に書く
+- `onScreenButtonID` が -1 か、ないときは、`Button` を0にする(R8.4)
 
 ## まとめて認証(R4)
 
@@ -200,4 +273,8 @@ pingそのものを5秒以内に書けないときも、切断になる。`coder
 | 新しいトークンを関数の引数で知らせる | 戻り値で足りる |
 | 切断をコールバックで知らせる | どのgoroutineで動くかを利用者が考える必要がある。チャネルなら `select` で待てる |
 | 通信の部分を `interface` にする | 実装が1つしかない |
+| `Hotkeys(ctx, 対象)` のように、1つの関数で対象を選ぶ | いちばん多い「今のモデル」でも、対象を書く必要がある。空の指定と省略の区別も要る |
+| アイテムの関数に、IDやファイル名を文字で渡す | 文字の引数が並び、取り違えてもビルドが通る |
+| ホットキーとアイテムの種類の定数を作る | 24種類あり、後から増える。今の要件では文字で足りる |
+| 名前から、一覧を取ってIDを探す | 要求が1つ増える。公式が名前を受け付ける |
 | `vtstest` に許可の結果専用の関数を作る | `Fail` と `Silence` で表せる |

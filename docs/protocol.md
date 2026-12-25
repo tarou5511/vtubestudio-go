@@ -53,6 +53,37 @@
 - **未確認:** 許可の画面の時間切れ、33文字の名前でトークンが届くか、日本語の名前の上限
 - 認証が必要な要求を先に送ると8番、許可が足りないと9番
 
+## ホットキー
+
+確認日: 2026-12-25(版は上と同じ)
+
+- 一覧は `HotkeysInCurrentModelRequest`。`data` は省略でき、省略すると今のモデルの一覧が返る。`modelID` で他のモデル、`live2DItemFileName` でLive2Dアイテムの一覧も取れる
+- 一覧の応答は `modelLoaded`、`modelName`、`modelID`、`availableHotkeys`。モデルが読み込まれていなければ、エラーではなく `modelLoaded: false` と空の一覧が返る
+- 1件ごとに `name`、`type`、`description`、`file`、`hotkeyID`、`keyCombination`、`onScreenButtonID` が入る
+- `type` は文字。一覧は確認元の `Files/HotkeyAction.cs`(24種類)で、後から増えることがある。知らない種類には `description` を見せるとよい
+- `file` は、種類によってファイル名か背景の名前。他の種類では空の文字
+- `keyCombination` は、安全のため今は**いつも空**
+- `onScreenButtonID` は1〜8。割り当てがなければ -1
+- 実行は `HotkeyTriggerRequest`。`hotkeyID` に、IDか名前(大文字と小文字を区別しない)を入れる。同じ名前が複数あると、画面の並びで最初の1つだけが動く。名前が空のホットキーはIDでしか動かせない
+- 実行の応答の `hotkeyID` には、実行されたホットキーのIDが入る
+- `itemInstanceID` に置いたアイテムのIDを入れると、そのアイテムで実行する。省略するか空なら、今のモデルで実行する。今のモデル以外のモデルは指定できない
+- `modelID` と `live2DItemFileName` の両方を入れると、`modelID` だけが使われる。`modelID` を指定したときの `modelLoaded` は、そのモデルが今読み込まれているか。ないモデルなら152番
+- 違うホットキーを続けて送ると、32個まで順番待ちに入り、5フレームに1つずつ実行される
+- 実行のエラー: 200 順番待ちが満杯、201 モデルなし、202 見つからない、203 間隔が短すぎる、204 ホットキーの中身の誤り(ファイルがないなど)、205 今は実行できない状態(設定の画面が開いているなど)、206 原因不明、207と208 Live2Dアイテムに関するもの
+- **公式の記載が食い違う:** 同じホットキーを続けて実行できる間隔は、READMEでは5フレーム、`ErrorID.cs` では5秒
+- **未確認(公式に記載なし):** 応答が届くのは実行の後か、順番待ちに入った時か。名前と、別のホットキーのIDが同じときにどちらが動くか。`hotkeyID` が空のときの番号。アイテムの一覧で `modelLoaded`、`modelName`、`modelID` に入る値。ないファイル名を指定したときの応答
+
+## モデルとアイテムの一覧
+
+確認日: 2026-12-25(版は上と同じ)
+
+- モデルは `AvailableModelsRequest`(`data` なし)。応答は `numberOfModels` と `availableModels`。1件ごとに `modelLoaded`、`modelName`、`modelID`、`vtsModelName`、`vtsModelIconName`
+- アイテムは `ItemListRequest`。`includeItemInstancesInScene` を `true` にしたときだけ、`itemInstancesInScene` に、置いたアイテムが入る
+- 1件ごとに `fileName`、`instanceID`、`type` などが入る。同じファイルのアイテムを複数置けるので、`fileName` は重なるが、`instanceID` は重ならない
+- `type` は `PNG`、`JPG`、`GIF`、`AnimationFolder`、`Live2D`。他に `Unknown` がありうる
+- ファイル名は大文字と小文字を区別する
+- `includeAvailableItemFiles` を `true` にすると、PCのファイルを読むので、VTube Studioが一瞬重くなることがある
+
 ## パラメータの送信
 
 - `InjectParameterDataRequest`。同じ値でも**1秒に1回以上**送らないと、元の値に戻る
