@@ -79,6 +79,33 @@ func TestR17_7_R17_8_R17_9_R17_10_R17_11_R17_12_R17_13_R17_14_OfficialExamples(t
 	}
 }
 
+// 真偽の項目を取り違えない。
+func TestR17_7_R17_9_R17_12_R17_13_R17_14_Bools(t *testing.T) {
+	fields := map[string]map[string]string{
+		"TrackingStatusChangedEvent":       {"faceFound": "Face", "leftHandFound": "LeftHand", "rightHandFound": "RightHand"},
+		"ModelConfigChangedEvent":          {"hotkeyConfigChanged": "HotkeysChanged"},
+		"ModelAnimationEvent":              {"isIdleAnimation": "Idle", "isLive2DItem": "IsItem"},
+		"PostProcessingEvent":              {"currentOnState": "Active"},
+		"Live2DCubismEditorConnectedEvent": {"tryingToConnect": "Connecting", "connected": "Connected", "shouldSendParameters": "SendingParameters"},
+	}
+	for _, k := range eventKinds {
+		t.Run(k.name, func(t *testing.T) {
+			eachBool(t, k.example, fields[k.name], k.want, func(data string) (any, error) { return k.receive(t, k.name, data) })
+		})
+	}
+}
+
+// 空の文字と空の一覧は、項目がないこととは違う。
+func TestR17_16_EmptyValues(t *testing.T) {
+	if got, err := eventKinds[1].receive(t, "BackgroundChangedEvent", `{"backgroundName":""}`); got != any(BackgroundChangedEvent{}) || err != nil {
+		t.Errorf("背景: %+v, %v", got, err)
+	}
+	got, err := eventKinds[4].receive(t, "ModelOutlineEvent", `{"modelID":"i","convexHull":[]}`)
+	if !reflect.DeepEqual(got, ModelOutlineEvent{ModelID: "i"}) || err != nil {
+		t.Errorf("輪郭: %+v, %v", got, err)
+	}
+}
+
 func TestR17_16_Fields(t *testing.T) {
 	for _, k := range eventKinds {
 		t.Run(k.name, func(t *testing.T) {

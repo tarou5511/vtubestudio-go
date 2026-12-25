@@ -31,16 +31,16 @@ type response struct {
 func (c *Client) request(ctx context.Context, messageType string, data any) (json.RawMessage, error) {
 	s, err := c.current()
 	if err != nil {
-		return nil, fmt.Errorf("vts: %s: %w", strings.TrimSuffix(messageType, "Request"), err)
+		return nil, fmt.Errorf("vts: %s: %w", c.secrets.mask(strings.TrimSuffix(messageType, "Request")), err)
 	}
 	return s.request(ctx, messageType, data)
 }
 
 func (s *session) request(ctx context.Context, messageType string, data any) (json.RawMessage, error) {
-	name := strings.TrimSuffix(messageType, "Request")
+	name := s.c.secrets.mask(strings.TrimSuffix(messageType, "Request")) // Client.Request では、利用者が渡した文字
 	r, err := s.roundTrip(ctx, messageType, data)
 	if err == nil {
-		err = r.check(name+"Response", s.c.secrets.mask)
+		err = r.check(strings.TrimSuffix(messageType, "Request")+"Response", s.c.secrets.mask)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("vts: %s: %w", name, err)
@@ -144,5 +144,5 @@ func (r response) check(messageType string, mask func(string) string) error {
 		}
 		return &APIError{ID: *data.ErrorID, Message: mask(data.Message)}
 	}
-	return fmt.Errorf("%w: messageType is %q, want %q", ErrUnexpectedResponse, mask(r.MessageType), messageType)
+	return fmt.Errorf("%w: messageType is %q, want %q", ErrUnexpectedResponse, mask(r.MessageType), mask(messageType))
 }

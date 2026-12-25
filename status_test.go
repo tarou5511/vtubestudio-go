@@ -69,6 +69,34 @@ func TestR23_1_R23_2_R23_3_R23_4_R23_5_R23_6_OfficialExamples(t *testing.T) {
 	}
 }
 
+// 真偽の項目を取り違えない。
+func TestR19_1_R21_1_R23_2_R23_3_R23_4_R23_6_Bools(t *testing.T) {
+	check := func(messageType, example string, fields map[string]string, call func(*Client) (any, error)) {
+		t.Run(messageType, func(t *testing.T) {
+			want, err := call(respond(t, messageType, example))
+			if err != nil {
+				t.Fatal(err)
+			}
+			eachBool(t, example, fields, want, func(data string) (any, error) { return call(respond(t, messageType, data)) })
+		})
+	}
+	for _, r := range readings {
+		if fields := map[string]map[string]string{
+			"Live2DParameterList": {"modelLoaded": "ModelLoaded"},
+			"Statistics":          {"startedWithSteam": "StartedWithSteam", "windowIsFullscreen": "Fullscreen"},
+			"SceneColorOverlayInfo": {"active": "Active", "itemsIncluded": "ItemsIncluded", "isWindowCapture": "WindowCapture",
+				"leftCapturePart.active": "Left.Active", "middleCapturePart.active": "Middle.Active", "rightCapturePart.active": "Right.Active"},
+		}[r.name]; fields != nil {
+			check(r.name+"Response", r.example, fields, func(c *Client) (any, error) { return r.call(t, c) })
+		}
+	}
+	check("CurrentModelResponse", currentModel, map[string]string{"modelLoaded": "", "hasPhysicsFile": "HasPhysics"},
+		func(c *Client) (any, error) { return c.CurrentModel(t.Context()) })
+	check("ExpressionStateResponse", expressions, map[string]string{"modelLoaded": "ModelLoaded", "expressions.active": "Expressions.Active",
+		"expressions.deactivateWhenKeyIsLetGo": "Expressions.OffOnRelease", "expressions.autoDeactivateAfterSeconds": "Expressions.AutoOff"},
+		func(c *Client) (any, error) { return c.Expressions(t.Context()) })
+}
+
 // 0や偽と、項目がないことを区別する。
 func TestR23_7_MissingFields(t *testing.T) {
 	for _, r := range readings {

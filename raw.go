@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // reservedTypes は、Client.Request で送れない要求。
@@ -56,6 +57,8 @@ func (c *Client) SubscribeRaw(ctx context.Context, eventName string, config json
 	return subscribeJSON(ctx, c, eventName, slices.Clone(config), func(b json.RawMessage) (json.RawMessage, bool) { return b, true })
 }
 
+// isObject は、JSONのオブジェクトかを返す。WebSocketは、不正なUTF-8を受けると接続を切る
+// 決まりなので、json.Valid が見逃すその誤りも断る。
 func isObject(b json.RawMessage) bool {
-	return json.Valid(b) && bytes.HasPrefix(bytes.TrimLeft(b, " \t\r\n"), []byte("{"))
+	return utf8.Valid(b) && json.Valid(b) && bytes.HasPrefix(bytes.TrimLeft(b, " \t\r\n"), []byte("{"))
 }

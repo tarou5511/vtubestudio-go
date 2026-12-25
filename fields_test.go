@@ -1,6 +1,7 @@
 package vts
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -84,6 +86,72 @@ func eachField(t *testing.T, example string, required []string, call func(data s
 	}
 }
 
+// eachBool は、example の真偽を1つずつ反転して call に渡し、結果の対応する項目だけが
+// 反転することを確かめる。fields は、場所(expressions.active のように書く)と、結果の項目
+// (Expressions.active のように、一覧の添字を除いて書く)の対応。want は、example の結果。
+func eachBool(t *testing.T, example string, fields map[string]string, want any, call func(data string) (any, error)) {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal([]byte(example), &v); err != nil {
+		t.Fatal(err)
+	}
+	result := reflect.New(reflect.TypeOf(want)).Elem()
+	result.Set(reflect.ValueOf(want))
+	seen := map[string]bool{}
+	for _, p := range paths(v) {
+		parent := v
+		for _, k := range p[:len(p)-1] {
+			if list, ok := parent.([]any); ok {
+				i, _ := strconv.Atoi(k)
+				parent = list[i]
+			} else {
+				parent = parent.(object)[k]
+			}
+		}
+		last := p[len(p)-1]
+		on, ok := parent.(object)[last].(bool)
+		if !ok {
+			continue
+		}
+		var keys, indexes []string
+		for _, k := range p {
+			if _, err := strconv.Atoi(k); err == nil {
+				indexes = append(indexes, k)
+			} else {
+				keys = append(keys, k)
+			}
+		}
+		name := strings.Join(keys, ".")
+		field, ok := fields[name]
+		if !ok {
+			t.Errorf("%s に対応する項目が書かれていない", name)
+			continue
+		}
+		seen[name] = true
+		if field == "" { // ほかの項目にも影響するので、別のテストで確かめる
+			continue
+		}
+		target := result
+		for _, f := range strings.Split(field, ".") {
+			if target = target.FieldByName(f); target.Kind() == reflect.Slice {
+				i, _ := strconv.Atoi(indexes[0])
+				target, indexes = target.Index(i), indexes[1:]
+			}
+		}
+		parent.(object)[last] = !on
+		target.SetBool(!on)
+		b, _ := json.Marshal(v)
+		if got, err := call(string(b)); err != nil || !reflect.DeepEqual(got, result.Interface()) {
+			t.Errorf("%s を %v にした: got %+v, %v\nwant %+v", strings.Join(p, "."), !on, got, err, result)
+		}
+		parent.(object)[last] = on
+		target.SetBool(on)
+	}
+	if len(seen) != len(fields) {
+		t.Errorf("例にある真偽 = %v、%v のはず", seen, fields)
+	}
+}
+
 // eachResponseField は、要求の応答で eachField を行う。
 func eachResponseField(t *testing.T, messageType, example string, required []string, call func(*Client) error) {
 	t.Helper()
@@ -120,7 +188,9 @@ func notSent(t *testing.T, call func(*Client) error) {
 		if call(c) == nil {
 			t.Error("失敗しなかった")
 		}
-		c.APIState(t.Context())
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second) // 送ってしまうと、応答は1つしか届かない
+		defer cancel()
+		c.APIState(ctx)
 	})
 	if first["messageType"] != "APIStateRequest" {
 		t.Errorf("送った: %v", first)

@@ -27,7 +27,7 @@ const (
 func akari() Model {
 	return Model{ID: "m1", Name: "Akari", Loaded: true, Position: ModelPosition{X: 0.25, Y: 0.5, Rotation: 350, Size: -50},
 		Expressions: []Expression{
-			{File: "EyesCry.exp3.json", Hotkeys: []ExpressionHotkey{{ID: "h1", Name: "Cry"}}, Parameters: []ExpressionParameter{{Name: "ParamCry", Value: 0.5}}},
+			{File: "EyesCry.exp3.json", OffOnRelease: true, Hotkeys: []ExpressionHotkey{{ID: "h1", Name: "Cry"}}, Parameters: []ExpressionParameter{{Name: "ParamCry", Value: 0.5}}},
 			{File: "EyesLove.exp3.json", Active: true, OffOnRelease: true, AutoOff: true, Remaining: 1500 * time.Millisecond},
 		},
 		ArtMeshes: []ArtMesh{{Name: "Hair_1", Tags: []string{"Front", "Dark"}}, {Name: "hair_2", Tags: []string{"Dark"}}, {Name: "Eye"}},
@@ -74,7 +74,7 @@ func TestR7_23_Expressions(t *testing.T) {
 	_, c := stage(t)
 	const (
 		head = `{"modelLoaded":true,"modelName":"Akari","modelID":"m1","expressions":[`
-		cry  = `{"name":"EyesCry","file":"EyesCry.exp3.json","active":false,"deactivateWhenKeyIsLetGo":false,
+		cry  = `{"name":"EyesCry","file":"EyesCry.exp3.json","active":false,"deactivateWhenKeyIsLetGo":true,
 			"autoDeactivateAfterSeconds":false,"secondsRemaining":0,`
 		love = `{"name":"EyesLove","file":"EyesLove.exp3.json","active":true,"deactivateWhenKeyIsLetGo":true,
 			"autoDeactivateAfterSeconds":true,"secondsRemaining":1.5,"usedInHotkeys":[],"parameters":[]}`
@@ -97,7 +97,7 @@ func TestR7_23_Values(t *testing.T) {
 	const face = `{"name":"FaceAngleX","addedBy":"VTube Studio","value":3,"min":-30,"max":30,"defaultValue":1}`
 	wantData(t, ask(t, c, valueType, `"name":"FaceAngleX"`), "ParameterValueResponse", face)
 	wantData(t, ask(t, c, valueType, `"name":"faceanglex"`), "ParameterValueResponse", face)
-	wantData(t, ask(t, c, valueType, `"name":"Mine"`), "ParameterValueResponse",
+	wantData(t, ask(t, c, valueType, `"name":"mine"`), "ParameterValueResponse",
 		`{"name":"Mine","addedBy":"My Cool Plugin","value":1,"min":0,"max":2,"defaultValue":1}`)
 	wantError(t, ask(t, c, valueType, `"name":"ParamAngleX"`), 500)
 
@@ -197,7 +197,7 @@ func TestR7_25_Tints(t *testing.T) {
 		{`{"artMeshNumber":[0,2,9]}`, 2},
 		{`{"nameExact":["HAIR_1","hair"]}`, 1}, {`{"nameContains":["HAIR"]}`, 2},
 		{`{"tagExact":["dark"]}`, 2}, {`{"tagExact":["dar"]}`, 0}, {`{"tagContains":["RON"]}`, 1},
-		{`{"artMeshGroupIDExact":["g1"]}`, 2}, {`{"artMeshGroupIDExact":["g2","Mix"]}`, 0},
+		{`{"artMeshGroupIDExact":["G1"]}`, 2}, {`{"artMeshGroupIDExact":["g2","Mix"]}`, 0},
 		{`{"artMeshNumber":[0],"nameExact":["Hair_1"],"tagExact":["Front"]}`, 1}, // 重ねて数えない
 	} {
 		a := ask(t, c, tintType, white+`,"artMeshMatcher":`+tt.match)

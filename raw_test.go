@@ -5,9 +5,12 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func TestR24_1_Request(t *testing.T) {
@@ -53,7 +56,7 @@ func TestR24_3_R24_4_InvalidRequest(t *testing.T) {
 			notSent(t, func(c *Client) error { _, err := c.Request(t.Context(), name, nil); return err })
 		})
 	}
-	for _, data := range []string{"", " ", "null", "[]", `"a"`, "1", "{", `{"a":}`, "{}{}", "{} x"} {
+	for _, data := range []string{"", " ", "null", "[]", `"a"`, "1", "{", `{"a":}`, "{}{}", "{} x", "{\"a\":\"\xff\"}"} {
 		t.Run(data, func(t *testing.T) {
 			notSent(t, func(c *Client) error {
 				_, err := c.Request(t.Context(), "ItemUnloadRequest", json.RawMessage(data))
@@ -168,5 +171,31 @@ func TestR24_5_EventNameCase(t *testing.T) {
 		if _, err := c.SubscribeTest(t.Context(), ""); err != nil {
 			t.Errorf("解除した後の登録: %v", err)
 		}
+	})
+}
+
+// 名前とトークンを取り違えても、エラー文にトークンを出さない。
+func TestQ1_RequestNameIsMasked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		mustAuth(t, c, secret)
+		check := func(name string) {
+			t.Helper()
+			_, err := c.Request(t.Context(), secret+"Request", nil)
+			if err == nil || strings.Contains(err.Error(), secret) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		answer := func(messageType, data string) {
+			w.set(func() {
+				w.reply = func(_ int, c *websocket.Conn, m message) bool { reply(c, m.id(), messageType, data); return true }
+			})
+		}
+		answer("APIError", `{"errorID":7,"message":"m"}`)
+		check("失敗")
+		answer("OtherResponse", `{}`)
+		check("違う種類")
+		c.Close()
+		check("閉じた後")
 	})
 }

@@ -213,7 +213,7 @@ func (r *registration) start(ctx context.Context) error {
 	case err != nil:
 	case r.ended: // 応答を待つ間に、形の違う通知が届いたか、接続が終わった
 		err = r.err
-	case c.session != s: // 応答の直後に切れた
+	case c.session != s: // 応答の直後に切れた。登録も消えたので、成功と伝えない
 		err = subscribeError(s.err)
 	}
 	if err != nil {
