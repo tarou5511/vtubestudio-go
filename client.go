@@ -56,7 +56,7 @@ type Client struct {
 	err     error    // 終わった原因。最初の1つだけを残す
 	session *session // 今の接続。切れていれば nil
 
-	registrations map[string]*registration // 通知の登録。種類ごとに1つ
+	registrations map[string]*registration // 通知の登録。eventKey ごとに1つ
 
 	// 以下は、つなぎ直しに使う。
 	login     func(context.Context, *session) error // 最後に成功した認証。トークンを表示から隠すため、関数にする

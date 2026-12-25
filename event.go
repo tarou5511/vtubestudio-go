@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // eventBuffer は、利用者がまだ受け取っていない通知をためる数(R16.7)。
@@ -228,20 +229,20 @@ func (r *registration) start(ctx context.Context) error {
 func (c *Client) reserve(r *registration) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.registrations[r.name] != nil {
+	if c.registrations[eventKey(r.name)] != nil {
 		return false
 	}
 	if c.registrations == nil {
 		c.registrations = make(map[string]*registration)
 	}
-	c.registrations[r.name] = r
+	c.registrations[eventKey(r.name)] = r
 	return true
 }
 
 // release は、同じ種類をまた登録できるようにする。c.mu を持って呼ぶ。
 func (r *registration) release() {
-	if r.c.registrations[r.name] == r {
-		delete(r.c.registrations, r.name)
+	if r.c.registrations[eventKey(r.name)] == r {
+		delete(r.c.registrations, eventKey(r.name))
 	}
 }
 
@@ -254,11 +255,15 @@ func (r *registration) end(cause error, discard bool) {
 	}
 }
 
+// eventKey は、登録を種類ごとに分けるための名前を返す。VTube Studio は、大文字と小文字が違う
+// 名前でも登録を受け付け、通知は公式の名前で送る(R24.5)。
+func eventKey(name string) string { return strings.ToLower(name) }
+
 // notify は、届いた通知を登録に渡す。登録がなければ捨てる(R16.11)。
 func (c *Client) notify(name string, data json.RawMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	r := c.registrations[name]
+	r := c.registrations[eventKey(name)]
 	if r == nil || r.ended || r.deliver(data) {
 		return
 	}

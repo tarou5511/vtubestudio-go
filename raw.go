@@ -41,8 +41,8 @@ func (c *Client) Request(ctx context.Context, messageType string, data json.RawM
 //
 //	sub, err := c.SubscribeRaw(ctx, "ItemEvent", json.RawMessage(`{"itemFileNames":["my_item"]}`))
 //
-// eventName は Event で終わる、公式の通知の種類で、大文字と小文字も公式に合わせる。config は
-// JSONのオブジェクトで、nil なら送らない。
+// eventName は Event で終わる、公式の通知の種類。config はJSONのオブジェクトで、nil なら
+// 送らない。
 //
 // 同じ種類は、専用の関数での登録も含めて、1つの接続で1つだけ登録できる。2つ目は
 // ErrAlreadySubscribed になる。

@@ -143,3 +143,30 @@ func TestR24_5_SubscribeRaw(t *testing.T) {
 		}
 	})
 }
+
+// 実機では、大文字と小文字が違う名前でも登録でき、通知は公式の名前で届く。
+func TestR24_5_EventNameCase(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, w := startWorld(t)
+		sub, err := c.SubscribeRaw(t.Context(), "testEvent", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.SubscribeTest(t.Context(), ""); !errors.Is(err, ErrAlreadySubscribed) {
+			t.Errorf("二重の登録: %v", err)
+		}
+		reply(w.conn, "e", "TestEvent", `{}`)
+		synctest.Wait()
+		select {
+		case <-sub.Events():
+		default:
+			t.Error("通知が届かない")
+		}
+		if err := sub.Unsubscribe(t.Context()); err != nil {
+			t.Error(err)
+		}
+		if _, err := c.SubscribeTest(t.Context(), ""); err != nil {
+			t.Errorf("解除した後の登録: %v", err)
+		}
+	})
+}

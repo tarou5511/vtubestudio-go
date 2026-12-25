@@ -139,7 +139,10 @@ func (c *Client) CurrentModel(ctx context.Context) (ModelInfo, error) {
 	}, nil
 }
 
-// LoadModel は、Client.Models で調べたIDのモデルに切り替え、読み込まれたモデルのIDを返す。
+// LoadModel は、Client.Models で調べたIDのモデルへの切り替えを求め、応答にあるモデルのIDを返す。
+//
+// 読み込みが終わる前に返る。終わったことは SubscribeModelLoaded の通知で分かり、それまで
+// Client.CurrentModel の Loaded は false になる。
 //
 // 続けて切り替えるには、2秒空ける必要がある。短すぎると ErrModelCooldown、設定の画面が
 // 開いているか、別の読み込みの途中なら ErrModelUnavailable を含むエラーを返す。待ったり
@@ -162,7 +165,7 @@ func (c *Client) LoadModel(ctx context.Context, modelID string) (string, error) 
 }
 
 // UnloadModel は、今のモデルを取り外す。読み込まれていなければ何もしない。
-// エラーは LoadModel と同じ。
+// 続けて呼ぶ間隔とエラーは LoadModel と同じで、取り外しが終わる前に返る。
 func (c *Client) UnloadModel(ctx context.Context) error {
 	_, err := c.loadModel(ctx, "")
 	return err

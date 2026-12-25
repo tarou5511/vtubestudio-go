@@ -101,7 +101,11 @@
 - `ModelLoadRequest` は `modelID` で切り替える。**空の `modelID` は、今のモデルの取り外しになる**(読み込まれていなければ何もしない)。2秒の間隔が必要で、設定の画面が開いているときと読み込みの途中は失敗する
 - `MoveModelRequest` の必須は `timeInSeconds`(0〜2秒)と `valuesAreRelativeToModel`。省略した `positionX`、`positionY`、`rotation`、`size` は変わらない。位置は -1000〜1000、角度は -360〜360。移動の途中に次を送ると、置き換わる
 - 番号: 150 IDなし、151 IDの形の誤り、152 見つからない、153 間隔が短い、154 今は変えられない、300 モデルなし、301 必須の項目なし、302 範囲外
-- 未確認: 切り替えの応答が、読み込みの前と後のどちらに届くか。ないIDのときの番号(ホットキーの一覧では、実機は152番でなく150番を返した)
+- 実機(2026-12-26): 切り替えと取り外しの応答は、**終わる前に**届く(6〜26ミリ秒)。読み込みは、その後の0.3〜0.5秒で終わり、`ModelLoadedEvent` が届く。それまで `CurrentModelRequest` は `modelLoaded: false` を返す
+- 実機: 取り外しの応答の直後(約0.1秒まで)は、`CurrentModelRequest` が `modelLoaded: false` でも、Live2Dパラメータと表情の一覧は、前のモデルの内容を返した
+- 実機: 切り替えで、形の正しい(16進数32文字)ないIDは152番、形の誤ったIDは151番。ホットキーの一覧(150番)とは違う。取り外しにも2秒の間隔があり、短いと153番。失敗した要求は間隔に数えられなかった
+- 実機: 移動の応答は、移動が終わる前に届く。動かす項目が1つもない要求も成功した。`timeInSeconds` がなければ301番、2秒を超える時間と範囲外の位置は302番。`rotation` は `360.0` で届くことがある
+- 未確認: 154番が返る場面
 
 ## 表情
 
@@ -111,6 +115,7 @@
 - `ExpressionActivationRequest` は `expressionFile`、`active`、`fadeTime`(0〜2秒に収められる。省略すると0.25)。無効にするときの時間は、有効にしたときと同じになる
 - 公式は、ホットキーのない表情を利用者が戻せなくなるので、ホットキーでの切り替えを勧めている
 - 番号: 600と650 ファイル名の形の誤り(`.exp3.json` で終わらない)、601と651 見つからない、652 モデルなし
+- 実機(2026-12-26): モデルがないとき、ファイル名を指定した状態の要求は、601番ではなく、成功(`modelLoaded: false`、空の一覧)になる。ファイル名は大文字と小文字を区別する。文書にない項目 `secondsSinceLastActive` が届く
 
 ## ArtMeshの一覧と色
 
@@ -120,13 +125,16 @@
 - `ColorTintRequest` は `colorTint`(`colorR`、`colorG`、`colorB`、`colorA`。どれも必須で0〜255。`mixWithSceneLightingColor` は0〜1で、省略すると1)と `artMeshMatcher`(`tintAll`、`artMeshNumber`、`nameExact`、`nameContains`、`tagExact`、`tagContains`、`artMeshGroupIDExact`。どれも省略でき、どれかに合えば対象になる。大文字と小文字は区別しない)
 - 白(4つとも255)にすると元に戻る。元より明るくはできない。**接続が切れると、その接続で付けた色はすべて元に戻る**
 - 番号: 250 モデルなし、251 色か対象の指定なし、252 色の範囲外
+- 実機(2026-12-26): 対象の指定が空か、`artMeshMatcher` がない要求は、251番ではなく、0個で成功した。`artMeshNumber` は0から数える(0で1個に合った)
+- 実機: モデルがないとき、ArtMeshの一覧の応答には `artMeshGroups` がない
+- 未確認: 切れた後に色が戻ること(APIでは読めないので、画面で確かめる)
 
 ## 今の値と状態
 
 確認日: 2026-12-26(版は上と同じ)
 
 - `ParameterValueRequest` は `name`。応答は一覧の1件と同じ項目。なければ500番
-- `Live2DParameterListRequest`(`data` なし)。公式の文は、モデルがないとき「エラーを返す」と「`modelLoaded` が `false` で一覧は空」の両方を書いている。実機の動きは未確認
+- `Live2DParameterListRequest`(`data` なし)。公式の文は、モデルがないとき「エラーを返す」と「`modelLoaded` が `false` で一覧は空」の両方を書いている。取り外しの直後は、前のモデルの一覧が返った(実機。2026-12-26)。取り外しが終わった後の動きは未確認
 - `FaceFoundRequest` は `found`、`StatisticsRequest` は `uptime`(ミリ秒)など、`VTSFolderInfoRequest` は6つのフォルダの名前。どれも `data` なし
 - `SceneColorOverlayInfoRequest`(`data` なし)。重ねる色は0〜459で、255を超えることがある
 
@@ -203,6 +211,8 @@
 
 - ホットキーの通知は、APIからの実行でも、Live2Dアイテムのホットキーでも届く。どのアイテムかを示すIDはない
 - 実機: 認証前の登録は8番になる
+- 実機(2026-12-26): `eventName` は大文字と小文字を区別しない(`testevent` で登録でき、応答と通知は `TestEvent` になる)。要求の `messageType` は区別し、違うと7番になる。`ParameterValueRequest` の `name` は区別しない
+- 実機: 段階5aの8種類は、どれも空の設定で登録できた。届いて内容を確かめたのは、移動、輪郭、アニメーション(開始と終了)、Cubism Editorの4種類
 - 実機: 通知の `requestID` は、登録の要求とは違う、毎回変わる32文字
 - 実機: 登録の応答が、最初の通知より先に届いた。逆の順にならないかは未確認
 - 実機: APIからホットキーを実行すると、`HotkeyTriggeredEvent` が、実行の応答より先に届いた
