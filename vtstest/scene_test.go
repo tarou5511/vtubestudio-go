@@ -90,9 +90,9 @@ func TestR7_7_ModelsAndItems(t *testing.T) {
 		{"modelLoaded":true,"modelName":"Akari","modelID":"m1","vtsModelName":"","vtsModelIconName":""},
 		{"modelLoaded":false,"modelName":"Hiyori_A","modelID":"m2","vtsModelName":"","vtsModelIconName":""}]}`)
 
-	item := func(id, file, typ string) string {
+	item := func(id, file, typ, rate string) string {
 		return `{"fileName":"` + file + `","instanceID":"` + id + `","order":0,"type":"` + typ + `","censored":false,"flipped":false,
-			"locked":false,"smoothing":0,"framerate":0,"frameCount":-1,"currentFrame":-1,"pinnedToModel":false,"pinnedModelID":"",
+			"locked":false,"smoothing":0,"framerate":` + rate + `,"frameCount":-1,"currentFrame":-1,"pinnedToModel":false,"pinnedModelID":"",
 			"pinnedArtMeshID":"","groupName":"","sceneName":"","fromWorkshop":false}`
 	}
 	list := func(items string) string {
@@ -100,7 +100,7 @@ func TestR7_7_ModelsAndItems(t *testing.T) {
 			"itemInstancesInScene":[` + items + `],"availableItemFiles":[]}`
 	}
 	wantData(t, ask(t, c, itemsType, inScene), "ItemListResponse",
-		list(item("i1", "pudding (@a)", "Live2D")+","+item("i2", "pudding (@a)", "Live2D")+","+item("i3", "b.png", "PNG")))
+		list(item("i1", "pudding (@a)", "Live2D", "0")+","+item("i2", "pudding (@a)", "Live2D", "0")+","+item("i3", "b.png", "PNG", "-1")))
 	wantData(t, ask(t, c, itemsType, `"includeItemInstancesInScene":false`), "ItemListResponse", list(""))
 
 	// 後から入れ替えられる。

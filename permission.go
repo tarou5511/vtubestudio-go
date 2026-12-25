@@ -10,7 +10,7 @@ import (
 // 追加の許可の名前。
 const (
 	PermissionLoadImages = "LoadCustomImagesAsItems" // LoadItemImage に必要
-	PermissionControlNDI = "ControlNDISettings"      // NDI(映像をネットワークで送る仕組み)の設定の変更に必要。1.35.10 にはまだない
+	PermissionControlNDI = "ControlNDISettings"      // NDI(映像をネットワークで送る仕組み)の設定の変更に必要。1.35.10 の一覧にはない
 )
 
 // Permission は、VTube Studio にある追加の許可。

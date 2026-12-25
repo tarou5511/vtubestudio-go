@@ -16,6 +16,10 @@
 // Tints で調べる。最初からあるパラメータは SetParameters で決め、受け取った値の
 // 送信は Injected で調べる。通知は Emit で送る。
 //
+// PCにあるアイテムのファイルは SetItemFiles で決め、受け付けた、置く、動かすなどの要求は
+// ItemRequests で調べる。追加の許可と、ArtMeshの選択の答えは、AnswerPermission、
+// AnswerSelection、CancelSelection で決める。
+//
 // 動作の情報、フォルダ、光の色、顔には、決まった値を返す。変えるときと、このサーバーが
 // 知らない要求に答えるときは、Respond を使う。
 //
@@ -32,6 +36,12 @@
 //   - トークンと名前の組の照合
 //   - 送った値が約1秒で元に戻ること。一覧の値は、送信で変わらない
 //   - 通知の設定の検査と絞り込み。ホットキーの実行などで、自動で通知を送ること
+//   - 置いた画像の確認の画面と、画像の検査。確認では、置くと答えたことにする。断る場合は
+//     Fail で ItemLoadRequest に760番を返させる
+//   - アイテムの位置、大きさ、角度、明るさ、動き方、なめらかさの範囲の検査。位置と大きさは、
+//     一覧の応答に入らないので、ItemRequests で調べる
+//   - ファイルから置いたアイテムのアニメーション。コマの数があるのは、SetItems で置いたものだけ
+//   - モデルを変えたときに、固定したアイテムが外れること
 //   - ほかのプラグインとの取り合い。必要なら Fail で352番、402番、454番を返させる
 package vtstest
 
@@ -64,9 +74,17 @@ type Server struct {
 	rules  map[string]rule // 普通と違う応答をする要求
 
 	models    []Model
-	items     []Item
+	items     []placed
 	triggered []Trigger
 	tints     []json.RawMessage // 成功した、色を付ける要求の data
+
+	itemFiles    []ItemFile      // PCにあるもの
+	imageFiles   []ItemFile      // 画像のデータから作ったもの。一覧には出さない
+	itemRequests []ItemRequest   // 成功した、アイテムを変える要求
+	granted      map[string]bool // 与えた追加の許可。プラグインと許可の名前を \x00 でつなぐ
+	denying      bool            // 追加の許可を断るか
+	selection    []string        // ArtMeshの選択で選ぶもの。空なら、先頭から選ぶ
+	canceling    bool            // ArtMeshの選択を取り消すか
 
 	parameters []Parameter // 最初からあるもの
 	customs    []custom
@@ -89,6 +107,7 @@ func NewServer() *Server {
 		tokens:     map[string]bool{},
 		rules:      map[string]rule{},
 		subscribed: map[*websocket.Conn][]string{},
+		granted:    map[string]bool{},
 	}
 	s.http = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = "ws" + strings.TrimPrefix(s.http.URL, "http")
@@ -137,6 +156,9 @@ func (s *Server) Disconnect() {
 	s.mu.Lock()
 	conns := s.conns
 	s.conns = map[*websocket.Conn]bool{}
+	for c := range conns {
+		s.forget(c)
+	}
 	s.mu.Unlock()
 	for c := range conns {
 		c.CloseNow()
@@ -179,7 +201,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		delete(s.conns, c)
-		delete(s.subscribed, c)
+		s.forget(c)
 		s.mu.Unlock()
 	}()
 
@@ -277,7 +299,7 @@ func (s *Server) answer(c *websocket.Conn, b []byte, plugin *string) (messageTyp
 		}
 		return "EventSubscriptionResponse", r.RequestID, data
 	}
-	data, errorID, message := s.answerScene(*plugin, r.MessageType, r.Data)
+	data, errorID, message := s.answerScene(c, *plugin, r.MessageType, r.Data)
 	if errorID != 0 {
 		return fail(errorID, message)
 	}
