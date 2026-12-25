@@ -49,7 +49,7 @@ type Point struct {
 type ModelAnimationEvent struct {
 	Type      string        // Start、End、Custom
 	Time      time.Duration // アニメーションの中の時間
-	Data      string        // Custom のとき、付けられた文字
+	Data      string        // Custom なら付けられた文字、Start なら Anim_Start、End なら Anim_End
 	Name      string        // アニメーションのファイル名
 	Length    time.Duration // アニメーションの長さ
 	Idle      bool          // 待機中のアニメーションか

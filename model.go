@@ -64,7 +64,7 @@ type ModelInfo struct {
 // ModelPosition は、モデルの位置、角度、大きさ。
 type ModelPosition struct {
 	X, Y     float64 // 画面の左下が -1, -1、右上が 1, 1
-	Rotation float64 // 時計回りの角度(度)。VTube Studio からは0以上で届く
+	Rotation float64 // 時計回りの角度(度)。VTube Studio からは0〜360で届き、傾いていなくても360のことがある
 	Size     float64 // -100〜100
 }
 
@@ -144,7 +144,8 @@ func (c *Client) CurrentModel(ctx context.Context) (ModelInfo, error) {
 // 読み込みが終わる前に返る。終わったことは SubscribeModelLoaded の通知で分かり、それまで
 // Client.CurrentModel の Loaded は false になる。
 //
-// 続けて切り替えるには、2秒空ける必要がある。短すぎると ErrModelCooldown、設定の画面が
+// modelID のモデルがなければ ErrModelNotFound を含むエラーを返す。16進数32文字でないIDは、
+// 番号が151の *APIError になる。続けて切り替えるには、2秒空ける必要がある。短すぎると ErrModelCooldown、設定の画面が
 // 開いているか、別の読み込みの途中なら ErrModelUnavailable を含むエラーを返す。待ったり
 // 送り直したりはしない。ctx の中断や切断で終わったときは、切り替わっていることもある。
 func (c *Client) LoadModel(ctx context.Context, modelID string) (string, error) {

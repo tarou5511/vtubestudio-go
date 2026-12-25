@@ -132,7 +132,10 @@ func TestR7_24_Load(t *testing.T) {
 	}
 	wantData(t, ask(t, c, loadType, `"modelID":"m2"`), "ModelLoadResponse", `{"modelID":"m2"}`)
 	loaded("m2")
-	wantError(t, ask(t, c, loadType, `"modelID":"none"`), 152)
+	wantError(t, ask(t, c, loadType, `"modelID":"0123456789abcdef0123456789abcdef"`), 152)
+	for _, id := range []string{"none", "0123456789abcdef0123456789abcde", "0123456789abcdef0123456789abcdeg"} { // 32文字の16進数でない
+		wantError(t, ask(t, c, loadType, `"modelID":"`+id+`"`), 151)
+	}
 	wantError(t, ask(t, c, loadType, ""), 150)
 	loaded("m2")
 	for range 2 { // 読み込まれていなくても成功する
@@ -156,6 +159,11 @@ func TestR7_24_Move(t *testing.T) {
 	wantPosition(t, c, 0.5, -0.5, 10, 5)
 	ask(t, c, moveType, absolute+`,"rotation":-90`)
 	wantPosition(t, c, 0.5, -0.5, 270, 5)
+	for sent, want := range map[string]float64{"0": 0, "360": 360, "-360": 0, "370": 10} { // 360は、実機でも360のまま
+		ask(t, c, moveType, absolute+`,"rotation":`+sent)
+		wantPosition(t, c, 0.5, -0.5, want, 5)
+	}
+	ask(t, c, moveType, absolute+`,"rotation":270`)
 	ask(t, c, moveType, absolute)
 	wantPosition(t, c, 0.5, -0.5, 270, 5)
 	wantError(t, ask(t, c, moveType, `"valuesAreRelativeToModel":true,"positionX":1`), 301)

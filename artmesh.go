@@ -25,7 +25,7 @@ type ArtMeshGroup struct {
 // Tint は、ArtMeshに付ける色。
 type Tint struct {
 	// Color は、元の絵に掛け合わせる色。白(255, 255, 255, 255)で元に戻る。元より明るくは
-	// ならない。ゼロ値は透明な黒で、ArtMeshが見えなくなる。
+	// ならない。ゼロ値は白ではなく、透明な黒になる。
 	Color color.NRGBA
 	// MixWithLighting は、画面の光の色と混ぜる割合で、0〜1。1なら Color だけ、0なら光の色
 	// だけになる。nil なら指定せず、1と同じになる。
@@ -35,7 +35,7 @@ type Tint struct {
 // ArtMeshMatch は、対象のArtMesh。どれか1つに合えば選ばれる。大文字と小文字は区別しない。
 type ArtMeshMatch struct {
 	All             bool     // すべて
-	Numbers         []int    // モデルの中の順番
+	Numbers         []int    // モデルの中の順番。0から数える
 	Names           []string // 名前の全部が一致
 	NamesContaining []string // 名前の一部に含む
 	Tags            []string // タグの全部が一致

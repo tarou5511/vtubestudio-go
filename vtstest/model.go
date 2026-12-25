@@ -1,6 +1,7 @@
 package vtstest
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"image/color"
 	"math"
@@ -128,6 +129,9 @@ func (s *Server) loadModel(data json.RawMessage) (object, int, string) {
 	}
 	next := slices.IndexFunc(s.models, func(m Model) bool { return m.ID == *d.ID })
 	if next < 0 && *d.ID != "" { // 空なら取り外し
+		if b, err := hex.DecodeString(*d.ID); err != nil || len(b) != 16 { // 実機のIDは、16進数32文字
+			return nil, 151, "Invalid model ID."
+		}
 		return nil, 152, "Model not found."
 	}
 	for i := range s.models {
@@ -166,8 +170,8 @@ func (s *Server) moveModel(data json.RawMessage) (object, int, string) {
 			*v.to = *v.value
 		}
 	}
-	if p.Rotation = math.Mod(p.Rotation, 360); p.Rotation < 0 {
-		p.Rotation += 360
+	if p.Rotation < 0 || p.Rotation > 360 { // 360は、実機でも0にならない
+		p.Rotation = math.Mod(math.Mod(p.Rotation, 360)+360, 360)
 	}
 	return object{}, 0, ""
 }
