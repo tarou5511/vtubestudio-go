@@ -130,9 +130,28 @@
 
 ## 通知
 
-- `EventSubscriptionRequest` で種類ごとに登録と解除をする
-- 同じ種類を2回登録すると、新しい設定で上書きされる
+確認元の `Events/README.md`(上と同じ版、確認日: 2026-12-25)。
+
+- `EventSubscriptionRequest` で種類ごとに登録と解除をする。`data` は `eventName`、`subscribe`(真偽)、`config`(設定。なければ省略できる)
+- `subscribe` が `false` のとき、`eventName` を省略するか空にすると、すべて解除する
+- 応答は `subscribedEventCount` と `subscribedEvents`(今登録されている種類の一覧)
+- 同じ種類を2回登録すると、新しい設定で上書きされる。登録していない種類を解除しても、エラーにならない
 - 切断すると、登録はすべて消える。再接続したら登録し直す必要がある
+- エラー: 950 知らない種類。設定の誤りは100000番台(100000 試験用の文字が長すぎる、100050 モデルのIDの形の誤り、100100 ホットキーの種類の誤り)
+- 通知は、`messageType` が種類の名前(`ModelLoadedEvent` など)で、`requestID` も付く
+- 種類は16。`ModelOutlineEvent` は毎秒15回、`ModelMovedEvent` は動いている間、毎フレーム届く。`ExpressionToggledEvent` は公開ベータ版だけ
+- 登録した直後に今の状態が届く種類がある(`ModelMovedEvent`、`Live2DCubismEditorConnectedEvent`)
+
+段階4で扱う種類:
+
+| 種類 | 設定(どれも省略できる) | 内容 |
+|---|---|---|
+| `ModelLoadedEvent` | `modelID`(配列。16進数32文字) | `modelLoaded`、`modelName`、`modelID` |
+| `HotkeyTriggeredEvent` | `onlyForAction`、`ignoreHotkeysTriggeredByAPI` | `hotkeyID`、`hotkeyName`、`hotkeyAction`、`hotkeyFile`、`hotkeyTriggeredByAPI`、`modelID`、`modelName`、`isLive2DItem` |
+| `TestEvent`(毎秒1回) | `testMessageForEvent`(32文字まで) | `yourTestMessage`、`counter`(VTube Studioが起動してからの秒数) |
+
+- ホットキーの通知は、APIからの実行でも、Live2Dアイテムのホットキーでも届く。どのアイテムかを示すIDはない
+- **未確認(公式に記載なし):** 認証前の登録が8番になるか。通知の `requestID` に何が入るか。登録の応答と最初の通知のどちらが先に届くか。モデルを切り替えたとき、取り外しと読み込みの2件が届くか。VTube Studioを終えたときの切れ方
 
 ## 他のSDKから分かったこと
 
