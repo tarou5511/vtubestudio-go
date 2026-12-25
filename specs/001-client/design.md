@@ -1,8 +1,8 @@
 # 設計: VTube Studio クライアント
 
-- 版: 0.10
+- 版: 0.11
 - 状態: 合意済み(2026-12-25)
-- 対応する要件: 0.6
+- 対応する要件: 0.7
 
 ## 使う側のコード
 
@@ -78,6 +78,44 @@ if err := hold.Err(); err != nil {
 err = c.CreateParameter(ctx, vts.CustomParameter{Name: "HeartRate", Min: 40, Max: 200, Default: 60})
 ```
 
+通知と自動の再接続(段階4):
+
+```go
+c, err := vts.Dial(ctx, &vts.Options{Reconnect: true})
+// Login は、これまでと同じ。つなぎ直した後の認証は自動
+
+hotkeys, err := c.SubscribeHotkeyTriggered(ctx, vts.HotkeyFilter{Type: "ToggleExpression"})
+if err != nil {
+	return err
+}
+models, err := c.SubscribeModelLoaded(ctx) // IDを渡すと、そのモデルだけになる
+
+for {
+	select {
+	case e, ok := <-hotkeys.Events():
+		if !ok { // 登録が終わった
+			return hotkeys.Err()
+		}
+		fmt.Println(e.Name, e.ByAPI)
+	case e, ok := <-models.Events():
+		if !ok {
+			return models.Err()
+		}
+		fmt.Println(e.ModelName, e.Loaded)
+	case s := <-c.StateChanges(): // 読まなくてもよい
+		if s.Connected {
+			// 切れている間の通知は届かないので、今の状態を取り直す
+		} else {
+			log.Print("切れた: ", s.Err)
+		}
+	case <-c.Done(): // 閉じたか、つなぎ直しをやめた
+		return c.Err()
+	}
+}
+```
+
+1種類だけなら `for e := range hotkeys.Events()` と書ける。
+
 ## 公開する名前
 
 ### パッケージ `vts`
@@ -85,7 +123,7 @@ err = c.CreateParameter(ctx, vts.CustomParameter{Name: "HeartRate", Min: 40, Max
 | 名前 | 役割 | 要件 |
 |---|---|---|
 | `Dial(ctx, *Options) (*Client, error)` | 接続する。`nil` は初期設定 | R1 |
-| `Options{URL string}` | 接続先。空なら `ws://localhost:8001` | R1.1, R1.2 |
+| `Options{URL string, Reconnect bool}` | 接続先。空なら `ws://localhost:8001`。`Reconnect` が真なら自動でつなぎ直す | R1.1, R1.2, R18.1 |
 | `(*Client) APIState(ctx) (APIState, error)` | 状態を確認する | R3 |
 | `APIState{Active bool, Version string, Authenticated bool}` | 確認の結果 | R3.1 |
 | `Plugin{Name, Developer string, Icon []byte}` | プラグインの名前とアイコン(PNGかJPGの中身) | R4.1, R4.2, R4.3 |
@@ -115,6 +153,19 @@ err = c.CreateParameter(ctx, vts.CustomParameter{Name: "HeartRate", Min: 40, Max
 | `(*Client) DeleteParameter(ctx, name string) error` | カスタムパラメータを消す | R14.3 |
 | `(*Client) Parameters(ctx) (ParameterList, error)` | パラメータの一覧 | R15.1 |
 | `ParameterList{Default, Custom []Parameter}`、`Parameter{Name, AddedBy string, Value, Min, Max, Default float64}` | 一覧の結果 | R15.1 |
+| `(*Client) SubscribeModelLoaded(ctx, modelIDs ...string) (*Subscription[ModelLoadedEvent], error)` | モデルの読み込みと取り外しの通知を登録する | R16.1, R17.1, R17.4 |
+| `(*Client) SubscribeHotkeyTriggered(ctx, HotkeyFilter) (*Subscription[HotkeyTriggeredEvent], error)` | ホットキーの実行の通知を登録する | R16.1, R17.2, R17.4 |
+| `HotkeyFilter{Type string, IgnoreAPI bool}` | 絞り込み。ゼロ値は、すべて受け取る | R17.4 |
+| `(*Client) SubscribeTest(ctx, message string) (*Subscription[TestEvent], error)` | 試験用の通知を登録する。毎秒1回届く | R16.1, R17.3, R17.4 |
+| `ModelLoadedEvent{Loaded bool, ModelID, ModelName string}` | 通知の内容 | R17.1 |
+| `HotkeyTriggeredEvent{ID, Name, Type, File string, ByAPI bool, ModelID, ModelName string, IsItem bool}` | 通知の内容 | R17.2, R17.6 |
+| `TestEvent{Message string, Counter int}` | 通知の内容 | R17.3 |
+| `(*Subscription[E]) Events() <-chan E` | 届いた通知。登録が終わると閉じる | R16.1, R16.10 |
+| `(*Subscription[E]) Err() error` | 終わった原因。続いている間と、`Unsubscribe` で終わったときは `nil` | R16.10 |
+| `(*Subscription[E]) Dropped() int` | 受け取りが遅くて捨てた数 | R16.7 |
+| `(*Subscription[E]) Unsubscribe(ctx) error` | 解除する。何度呼んでもよい | R16.5 |
+| `(*Client) StateChanges() <-chan ConnState` | 切れたことと、つなぎ直したこと。閉じないので、終わりは `Done` で知る | R18.10 |
+| `ConnState{Connected bool, Err error}` | `Err` は切れた原因。つながったときは `nil` | R18.10 |
 | `(*Client) Close() error` | 閉じる。いつも `nil` を返す | R6.3, R6.4, R6.5 |
 | `(*Client) Done() <-chan struct{}` | 切断か終了で閉じるチャネル | R6.8 |
 | `(*Client) Err() error` | 切断か終了の原因。接続中は `nil` | R6.8 |
@@ -129,7 +180,9 @@ err = c.CreateParameter(ctx, vts.CustomParameter{Name: "HeartRate", Min: 40, Max
 | `ErrParameterNotFound`(401、453)、`ErrParameterOwned`(352、402)、`ErrParameterInUse`(454) | 同じく `errors.Is` で見分ける | R5.6 |
 | `*AuthError{Reason string}` | `authenticated: false` | R4.5 |
 | `ErrUnexpectedResponse` | 応答の形が違う | R5.4 |
-| `ErrDisconnected` | 接続が切れた | R6.1, R6.2 |
+| `ErrDisconnected` | 接続が切れた。つなぎ直している間の要求も、これになる | R6.1, R6.2, R18.8, R18.9 |
+| `ErrNoResponse` | ライブラリが自分で送った要求(値の送り直しと、通知の登録し直し)に応答がない | R13.11, R18.6 |
+| `ErrAlreadySubscribed` | その種類の通知は、もう登録している | R16.4 |
 | `ErrClosed` | 利用者が閉じた | R6.3, R6.6 |
 | `context.Canceled`、`context.DeadlineExceeded` | 中断、期限切れ。`%w` で包む | R1.5, R2.5 |
 
@@ -151,6 +204,9 @@ err = c.CreateParameter(ctx, vts.CustomParameter{Name: "HeartRate", Min: 40, Max
 | `Parameter{Name string, Value, Min, Max, Default float64}` | 最初からあるパラメータ | R7.14 |
 | `(*Server) Injected() []Injection` | 受け取った送信を、順にすべて返す。失敗したものは含まない | R7.15, R7.16 |
 | `Injection{Values []ParameterValue, Add bool, FaceFound *bool}`、`ParameterValue{Name string, Value float64, Weight *float64}` | 受け取った内容。項目の意味は `vts` と同じ | R7.16 |
+| `(*Server) Emit(eventName string, data any)` | 登録している接続に通知を送る。`data` はJSONに変えられる値 | R7.19 |
+| `(*Server) Refuse(bool)` | 真なら、新しい接続を受け付けない。偽で元に戻る | R7.21 |
+| `(*Server) RevokeTokens()` | 発行したトークンをすべて無効にする | R7.22 |
 | `(*Server) Disconnect()` | 今ある接続を切る。新しい接続は受ける | R7.5 |
 | `(*Server) Close()` | 終わる | R7.1 |
 
@@ -162,14 +218,19 @@ err = c.CreateParameter(ctx, vts.CustomParameter{Name: "HeartRate", Min: 40, Max
 
 段階3の要求も、認証していなければ8番を返す(R7.17)。送信は、値が1つもなければ450番、ないパラメータが1つでもあれば453番を返す(R7.15)。作成と削除では、最初からあるものに354番と403番、ないものの削除に401番を返す。名前や値の範囲の検査、他のプラグインとの取り合い、1秒で元に戻る動きは再現せず、一覧の値は送信で変わらない。必要なら `Fail` で指定する。
 
+通知の登録と解除には、その接続で登録している種類の数と一覧を返し、公式の16種類にない名前には950番を返す(R7.18)。登録は接続ごとに持ち、切れると消える(R7.20)。`Emit` は、登録の絞り込みを見ずに送り、毎秒の試験用の通知も、ホットキーの実行による通知も、自動では送らない。設定の誤り(100000番台)は `Fail` で指定する。
+
 `vtstest` は `vts` を使わず、JSONを直接書く。同じ誤りを両方に入れないためで、`vts` のテストからも循環なしで使える。
 
 ## ファイル
 
 | ファイル | 中身 |
 |---|---|
-| `client.go` | `Options`、`Dial`、`Client`、終了の処理、3つのgoroutine |
+| `client.go` | `Options`、`Dial`、`Client`、終了の処理 |
+| `session.go` | 1本の接続と、その3つのgoroutine |
+| `reconnect.go` | つなぎ直し、`ConnState` |
 | `request.go` | 要求と応答の形、応答の対応付け |
+| `event.go` | `Subscription`、通知の種類、登録と解除 |
 | `state.go` | `APIState` |
 | `auth.go` | `Plugin`、`RequestToken`、`Authenticate`、`Login` |
 | `hotkey.go` | ホットキーの一覧と実行 |
@@ -180,6 +241,7 @@ err = c.CreateParameter(ctx, vts.CustomParameter{Name: "HeartRate", Min: 40, Max
 | `vtstest/server.go` | 偽のサーバーの接続、認証、失敗の指定 |
 | `vtstest/scene.go` | 偽のサーバーのモデル、アイテム、ホットキー |
 | `vtstest/parameter.go` | 偽のサーバーのパラメータ |
+| `vtstest/event.go` | 偽のサーバーの通知 |
 
 ## 接続(R1)
 
@@ -195,13 +257,23 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 
 | 名前 | 始める所 | 仕事 | 終わる条件 |
 |---|---|---|---|
-| 読む係 | `Dial` | 応答を読み、待っている要求に渡す | 読み取りの失敗。必ず接続の終了処理を呼ぶ |
-| 書く係 | `Dial` | 要求を1つずつ書く | `Done` が閉じる、書き込みの失敗 |
-| ping係 | `Dial` | 20秒ごとにpingを送る(R6.7) | `Done` が閉じる、pingの失敗 |
+| 読む係 | 接続ごと | 応答を、待っている要求に渡す。通知を、登録に渡す | 読み取りの失敗。必ず接続の終了処理を呼ぶ |
+| 書く係 | 接続ごと | 要求を1つずつ書く | その接続が終わる、書き込みの失敗 |
+| ping係 | 接続ごと | 20秒ごとにpingを送る(R6.7) | その接続が終わる、pingの失敗 |
+| つなぎ直す係 | `Dial`(`Reconnect` が真のときだけ) | 切れたらつなぎ直し、認証と登録をやり直す(R18) | `Done` が閉じる |
+| 登録し直す係 | つなぎ直す係(登録1つにつき1つ) | 1回だけ登録し直す(R18.6) | 応答、10秒、接続の終わり。つなぎ直す係が終わりを待つ |
 | 保つ係 | `HoldParameters`(1回につき1つ) | 値を送り直す(R13.2) | `Stop`、送信の失敗、`Done` が閉じる |
 
 - 上の3つは、接続の寿命を表す `context`(以下「寿命」)を使う。**利用者の `ctx` は渡さない。** `coder/websocket` は、読み書き中に `context` が中断されると接続全体を閉じるため(R2.5)
 - 応答の受け渡しには、要求ごとに容量1のチャネルを使う。待つ側がいなくなっても、読む係は止まらない
+
+### `Client` と1本の接続
+
+`Client` は利用者から見た接続で、中に「今の接続」(内部の型 `session`)を1つ持つ。通信、応答の対応付け、3つの係は `session` に、原因、トークン、登録、認証のやり直し方は `Client` に置く。つなぎ直すときは `session` だけを新しくする。
+
+- 切れたことの記録は、`Client` のロックの中で1回に済ませる。`Reconnect` が偽なら、同じロックの中で `Client` も終わらせる。要求の失敗と `Err` が食い違う瞬間を作らないため
+- 要求は、始めたときの `session` だけを使う。途中で入れ替わっても、新しい接続には送らない(R18.8)
+- 前の `session` の3つの係が終わるのを待ってから、次につなぐ。古い接続の通知が、つなぎ直した後に混ざらないようにするため
 
 ## 1つの要求の流れ(R2)
 
@@ -218,6 +290,7 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 | 受け取ったもの | 動き | 要件 |
 |---|---|---|
 | JSONとして読めない | 切断として終了 | R2.7 |
+| `messageType` が `Event` で終わる | 通知として扱う。`requestID` は見ない。登録がなければ捨てる | R16.11, R16.12 |
 | 10MiBを超えた | 切断として終了 | R2.8 |
 | 待っていない `requestID`、`requestID` がない | 捨てる | R2.4 |
 | `messageType` が `APIError` で `errorID` がある | `*APIError` を返す | R5.1, R5.3 |
@@ -277,6 +350,7 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 | `Stop`、接続の終わり | 終わる(R13.6, R13.8) |
 
 - 送ったら、応答を待ってから次を待つ(R13.5)。応答に0.5秒より長くかかったら、届いたらすぐに送る
+- 応答は5秒まで待つ。届かなければ `ErrNoResponse` で終わる(R13.11)。最初の送信には使わず、利用者の `ctx` に従う
 - `Set` は、JSONに変えた内容を1つだけ置き、合図を送って戻る(R13.4)。合図のチャネルは容量1で、たまらない。係が送る前に何度も `Set` されれば、最後のものだけが残る(R13.5)
 - `Set` は、渡された値をその場でJSONにするので、後から利用者が値を変えても影響しない。変えられなければ失敗を返し、前の内容を残す(R13.10)
 - `Hold` は、送信に接続の `ctx` も利用者の `ctx` も使わず、自分のものを使う。`Stop` で中断するため
@@ -289,9 +363,60 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 | 送信の失敗 | `*APIError` など、その失敗(R13.7) | 同じ失敗を返す |
 | 切断、`Close` | `ErrDisconnected`、`ErrClosed`(R13.8) | 同じ失敗を返す |
 
+`Reconnect` が真のとき、切断では終わらない。つながるまで待ち、つながったら0.5秒を待たずに今の内容を送る。その間の `Set` は成功し、最後の内容だけが残る(R18.7)。
+
 - `Stop` は、保つ係が終わるのを待って戻る。応答は待たない。`Stop` の直前に書く係へ渡した1件は、VTube Studioに届くことがある(R13.6)
 - 保つ組ごとに係と要求を分ける(R13.9)。1つの組の失敗は、他の組を止めない
 - 作ったカスタムパラメータは、`Close` でも消さない(R14.4)。説明に書く
+
+## 通知(R16、R17)
+
+登録は、種類の名前ごとに `Client` が1つ持つ。
+
+**登録するとき:**
+
+1. ロックの中で、同じ種類の登録がないことを確かめ、先に場所を取る。あれば、送らずに `ErrAlreadySubscribed` を返す(R16.4)。先に取るので、応答より前に届いた通知も受け取れる(R16.2)
+2. `EventSubscriptionRequest` を送る。`config` には、指定された項目だけを入れる(R17.4)
+3. 失敗したら場所を空けて、その失敗を返す(R16.3)。待つ間に中断したときは、VTube Studio側に登録が残ることがある。届いた通知は捨て、もう一度登録すれば上書きされる
+
+**通知が届いたとき:** 読む係が、種類ごとの型に変えて、容量256のチャネルに入れる。いっぱいなら、いちばん古い1つを抜き、捨てた数を1つ増やしてから入れる(R16.7)。入れるのは読む係だけなので、待つことはない(R16.6)。届いた順は変わらない(R16.1)。
+
+必要な項目がなければ、その登録だけを `ErrUnexpectedResponse` で終わらせる(R16.8, R17.5)。VTube Studioへの解除は送らず、以後の通知は捨てる。読む係の中で応答を待つと、受け取りが止まるため。
+
+**終わるとき:** 原因を記録してからチャネルを閉じる(R16.10)。
+
+| 終わり方 | `Err` | 残っている通知 |
+|---|---|---|
+| `Unsubscribe` | `nil` | 捨てる(R16.5) |
+| 切断(`Reconnect` が偽)、`Close`、つなぎ直しをやめた | `Client.Err` と同じ(R16.9) | 読める |
+| 項目がない、登録し直せない | その失敗(R16.8, R18.6) | 読める |
+
+- `Unsubscribe` は、先に手元の登録を終わらせ、その後で解除を送る。送れなくても、通知はもう渡さない。つながっていなければ送らずに `nil` を返す
+- 同じ登録への「登録し直し」と「解除」は、1つずつ行う。順番が入れ替わって、解除した登録が残るのを防ぐため。解除の応答が届くまで、同じ種類は登録できない
+
+## つなぎ直し(R18)
+
+つなぎ直す係は、次の順に動く。どの段階でも、`Close` で中断する(R18.11)。最初の接続は `Dial` が行い、失敗しても係を始めない(R18.2)。
+
+1. 切れるのを待つ。切れたら `StateChanges` に原因を入れる(R18.10)
+2. 1秒待つ。2回目からは、前の失敗から5秒待つ(R18.3)
+3. `Dial` と同じ設定でつなぐ。ここから認証までを10秒で打ち切る(R18.4)
+4. 認証していたなら、最後に成功した認証をやり直す(R18.4)。`*AuthError` なら、`Client` をその原因で終わらせる(R18.5)。他の失敗なら、接続を捨てて2に戻る
+5. 今の接続を入れ替える。ここから、要求と `Hold` が使える(R18.7, R18.9)
+6. 登録し直す(R18.6)。すべて同時に送り、それぞれ10秒まで待つ。`*APIError`、応答なし、形の違う応答なら、その登録だけを終わらせる。途中で切れた登録は残し、次につないだときにやり直す
+7. `StateChanges` につながったことを入れ、1に戻る。登録の後に知らせるので、利用者がここで状態を取り直せば、取りこぼしの隙間ができない
+
+- 認証のやり直し方は、関数に閉じ込めて覚える。構造体に置くと、表示したときにトークンが出るため(Q1)
+- `StateChanges` のチャネルは容量16。いっぱいなら古いものから捨てる。閉じると、`select` で空の値を「切れた」と読み違えるので、閉じない。利用者が読まなくても、つなぎ直しは止まらない
+- つなぎ直しの失敗は、`StateChanges` に入れない。同じ内容が5秒ごとに続くため
+- `Reconnect` が偽なら、つなぎ直す係を始めず、`StateChanges` には何も入れない(R18.1)
+
+| 重なり | 結果 |
+|---|---|
+| つなぎ直している間に `Close` | `Err` は `ErrClosed`。作りかけの接続は、終了の手順なしで閉じる |
+| 認証や登録のやり直し中に、また切れた | 2に戻る。つながったと知らせていなければ、切れたことも重ねて知らせない |
+| 切れるのと同時に登録や解除 | 登録は `ErrDisconnected` になり、やり直さない。解除は手元だけで終わる |
+| つなぎ直しの間に `Err` を呼ぶ | `nil`。`Client` は終わっていない |
 
 ## まとめて認証(R4)
 
@@ -313,7 +438,7 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 2. WebSocketの終了手順を行う。3秒たっても終わらなければ、下のTCP接続を直接閉じて打ち切る(R6.4)。`coder/websocket` の `Close` には独自の5秒の待ちが複数あり、`context` では中断できないため。下の接続は、標準の `httptrace` で `Dial` のときに受け取る。差し替えられうる `http.DefaultTransport` は使わず、接続ごとに自前の `http.Transport` を作る
 3. すべてのgoroutineが終わるのを待って戻る(Q3)。同時に呼ばれた2つ目の `Close` も、終わるまで待って `nil` を返す(R6.5)
 
-**切れたとき:** 書く係とping係が「接続はもう閉じている」という失敗に気づいた場合は、記録せずに終わり、読む係に任せる。相手が示した理由を失わないため(R6.8)。それ以外は、気づいた係が、原因を `ErrDisconnected` にして `Done` を閉じ、寿命を終わらせ、終了手順なしで接続を閉じる(R6.1)。利用者が `Close` を呼ばなくても、3つの係は終わる(Q3)。
+**切れたとき:** 書く係とping係が「接続はもう閉じている」という失敗に気づいた場合は、記録せずに終わり、読む係に任せる。相手が示した理由を失わないため(R6.8)。それ以外は、気づいた係が、原因を `ErrDisconnected` にして `Done` を閉じ、寿命を終わらせ、終了手順なしで接続を閉じる(R6.1)。利用者が `Close` を呼ばなくても、3つの係は終わる(Q3)。`Reconnect` が真のときは、`Close` を呼ぶまでつなぎ直す係が残る。このことを説明に書く。
 
 | 切断の時期 | 要求への結果 |
 |---|---|
@@ -368,4 +493,11 @@ pingそのものを5秒以内に書けないときも、切断になる。`coder
 | 接続ごとに1つだけ保ち、値を混ぜる | 1つの誤りで、関係のない値も止まる |
 | `Set` で、変えた値だけを渡す | やめたい値を消す方法が別に必要になる |
 | `Weight` を `float64` にし、0を「指定なし」とする | 0を送れない |
+| 通知をコールバックで渡す | 遅い関数が読む係を止めるか、際限なくたまる。チャネルなら `select` で他と一緒に待てる |
+| `Subscribe(ctx, 種類の名前)` で、中身をJSONのまま渡す | 項目名の誤りに、ビルドで気づけない |
+| 通知を、すべての種類で1つのチャネルにする | 毎フレーム届く種類(段階5)が、他の種類を押し出す |
+| 受け取りが遅いとき、登録を終わらせる | 一瞬の遅れで、配信中の動きが止まる |
+| つなぎ直すたびに新しい `Client` を渡す | 利用者が、使っている場所すべてを入れ替える必要がある |
+| 切れている間の要求をためて、後で送る | 古い操作が、数分後にまとめて実行される |
+| `Done` を、切れるたびに閉じる | 1度しか閉じられない。`Done` の意味が設定で変わる |
 | `vtstest` に許可の結果専用の関数を作る | `Fail` と `Silence` で表せる |
