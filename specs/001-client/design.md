@@ -1,8 +1,8 @@
 # 設計: VTube Studio クライアント
 
-- 版: 0.15
-- 状態: 合意済み(2026-12-26)
-- 対応する要件: 0.9
+- 版: 0.16
+- 状態: 確認待ち
+- 対応する要件: 0.10
 
 ## 使う側のコード
 
@@ -170,6 +170,28 @@ choice, err := c.SelectArtMeshes(ctx, vts.ArtMeshSelection{Count: 3})
 
 `LoadItem` は `Item` を返すので、そのまま `ItemHotkeys` や `TriggerItemHotkey` に渡せる。
 
+物理演算、画面効果、NDI(段階5c):
+
+```go
+// 2秒だけ風を強くする。時間が過ぎると、利用者の設定に戻る
+err := c.OverridePhysics(ctx, vts.PhysicsOverride{Wind: new(80)}, 2*time.Second)
+
+// やめるまで、前髪の揺れを強くする。組のIDは Physics で調べる
+hold, err := c.HoldPhysics(ctx, vts.PhysicsOverride{GroupStrength: map[string]float64{"PhysicsSetting1": 1.5}})
+defer hold.Stop()
+
+// 1秒かけてプリセットに変える
+_, err = c.LoadPostProcessingPreset(ctx, "my_preset", vts.PresetOptions{Fade: time.Second})
+
+// 設定を1つずつ変える。IDは Effects で調べる
+_, err = c.ChangeEffects(ctx, vts.EffectChange{Values: map[string]string{"Bloom_Strength": "0.8"}})
+
+// NDIを有効にする。ほかの設定は、今の値を渡す
+ndi, err := c.NDI(ctx)
+ndi.Active = true
+ndi, err = c.SetNDI(ctx, ndi)
+```
+
 ## 公開する名前
 
 ### パッケージ `vts`
@@ -225,10 +247,26 @@ choice, err := c.SelectArtMeshes(ctx, vts.ArtMeshSelection{Count: 3})
 | `(*Client) InjectParameters(ctx, Injection) error` | 1回だけ送る | R12.1, R12.6 |
 | `Injection{Values []ParameterValue, Add bool, FaceFound *bool}` | 送る内容。`Add` が真なら `add`、偽なら `set`。`FaceFound` が `nil` なら送らない | R12.1, R12.3, R12.4 |
 | `ParameterValue{Name string, Value float64, Weight *float64}` | 1つの値。`Weight` が `nil` なら送らない | R12.1, R12.2 |
-| `(*Client) HoldParameters(ctx, Injection) (*Hold, error)` | 値を保ち始める。`ctx` は最初の送信だけに使う | R13.1, R13.9 |
-| `(*Hold) Set(Injection) error` | 保つ内容を丸ごと入れ替える | R13.3, R13.4, R13.10 |
-| `(*Hold) Stop()` | やめる。何度呼んでもよい | R13.6 |
-| `(*Hold) Done() <-chan struct{}`、`(*Hold) Err() error` | やめたことと、その原因 | R13.7, R13.8 |
+| `(*Client) HoldParameters(ctx, Injection) (*Hold[Injection], error)` | 値を保ち始める。`ctx` は最初の送信だけに使う | R13.1, R13.9 |
+| `(*Hold[T]) Set(T) error` | 保つ内容を丸ごと入れ替える。`T` は `Injection` か `PhysicsOverride` | R13.3, R13.4, R13.10, R32.7 |
+| `(*Hold[T]) Stop()` | やめる。何度呼んでもよい | R13.6, R32.8 |
+| `(*Hold[T]) Done() <-chan struct{}`、`(*Hold[T]) Err() error` | やめたことと、その原因 | R13.7, R13.8 |
+| `(*Client) Physics(ctx) (Physics, error)` | 今のモデルの物理演算の設定 | R32.1, R32.2 |
+| `Physics{ModelLoaded bool, ModelName, ModelID string, Available, Enabled, Legacy bool, FPS, Strength, Wind int, OverriddenBy string, Groups []PhysicsGroup}`、`PhysicsGroup{ID, Name string, Strength, Wind float64}` | `FPS` が0なら、アプリと同じ。`OverriddenBy` が空なら、上書きしているプラグインはない。組の値は倍率 | R32.1 |
+| `(*Client) OverridePhysics(ctx, PhysicsOverride, d time.Duration) error` | `d` の間だけ上書きする | R32.4, R32.6 |
+| `PhysicsOverride{Strength, Wind *int, GroupStrength, GroupWind map[string]float64}` | `nil` の項目は送らない。組のIDと倍率は、`map` で指定する | R32.4, R32.5 |
+| `(*Client) HoldPhysics(ctx, PhysicsOverride) (*Hold[PhysicsOverride], error)` | 上書きを保ち始める。`ctx` は最初の送信だけに使う | R32.7, R32.8 |
+| `(*Client) PostProcessing(ctx) (PostProcessingStatus, error)` | 画面効果の状態 | R33.1 |
+| `PostProcessingState{Active bool, Preset string, ActiveEffects int}`、`PostProcessingStatus{PostProcessingState, Supported, CanChange, RestrictedAllowed bool}` | `Preset` が空なら、使っているプリセットはない。`PostProcessingStatus` は、`PostProcessingState` を埋め込む | R33.1, R33.11 |
+| `(*Client) PostProcessingPresets(ctx) ([]string, error)` | プリセットの一覧 | R33.2 |
+| `(*Client) Effects(ctx, effectIDs ...string) ([]Effect, error)` | 効果の一覧。IDを渡すと、それだけ | R33.3 |
+| `Effect{ID, Explanation string, Active, Restricted bool, Settings []EffectSetting}` | 1つの効果 | R33.3 |
+| `EffectSetting{ID, Explanation, Type string, Activates bool, Value, Default string, Min, Max float64, HasAlpha bool}` | 1つの設定。`Activates` が真の設定のどれかが0より大きいと、効果が働く。`Value` は、そのまま `ChangeEffects` に渡せる | R33.4 |
+| `(*Client) SetPostProcessing(ctx, on bool) (PostProcessingState, error)` | 有効か無効にする | R33.5, R33.11 |
+| `(*Client) LoadPostProcessingPreset(ctx, name string, PresetOptions) (PostProcessingState, error)`、`PresetOptions{Fade time.Duration, KeepOff bool}` | プリセットを読み込む。`KeepOff` が真なら、画面効果を無効にする | R33.6, R33.8, R33.9 |
+| `(*Client) ChangeEffects(ctx, EffectChange) (PostProcessingState, error)`、`EffectChange{Values map[string]string, ResetOthers bool, Fade time.Duration, KeepOff, UseRestricted bool}` | 設定を変える。`ResetOthers` が真なら、書かなかった設定を初期値に戻す | R33.7, R33.8, R33.9, R33.10 |
+| `(*Client) NDI(ctx) (NDIConfig, error)`、`(*Client) SetNDI(ctx, NDIConfig) (NDIConfig, error)` | NDIの設定を調べる、変える。`SetNDI` は、変わった後の設定を返す | R34.1, R34.2 |
+| `NDIConfig{Active, NDI5, CustomResolution bool, Width, Height int}` | `SetNDI` で幅と高さがどちらも0なら、解像度を変えない | R34.1, R34.2, R34.3 |
 | `(*Client) CreateParameter(ctx, CustomParameter) error` | カスタムパラメータを作る | R14.1 |
 | `CustomParameter{Name, Explanation string, Min, Max, Default float64}` | 作る内容。`Explanation` が空なら送らない | R14.1, R14.2 |
 | `(*Client) DeleteParameter(ctx, name string) error` | カスタムパラメータを消す | R14.3 |
@@ -304,6 +342,8 @@ choice, err := c.SelectArtMeshes(ctx, vts.ArtMeshSelection{Count: 3})
 | `ErrItemNotFound` に850、900、1050、1250、`ErrNoModelLoaded` に1000、`ErrModelNotFound` に1052を足す | 今ある種類に番号を足す | R5.9 |
 | `ErrItemFileNotFound`(751)、`ErrTooManyItems`(754)、`ErrItemOrderTaken`(756、902)、`ErrItemRejected`(760)、`ErrArtMeshNotFound`(1002、1053) | 同じく `errors.Is` で見分ける | R5.10 |
 | `ErrUnavailable`(753、800、903、1001、1101、1255) | 画面が開いているなどで、今はできない | R5.11 |
+| `ErrNoPhysics`(701)、`ErrPhysicsInUse`(702)、`ErrPhysicsGroupNotFound`(704)、`ErrPresetNotFound`(1203)、`ErrEffectRestricted`(1206)、`ErrNDICooldown`(550) | 同じく `errors.Is` で見分ける | R5.12 |
+| `ErrNoModelLoaded` に700、`ErrUnavailable` に1200を足す | 今ある種類に番号を足す | R5.12 |
 | `ErrPermissionDenied` | 利用者が追加の許可を断った。`ErrPermissionRequired`(9番。許可がないのに使った)とは別 | R30.2 |
 | `ErrSelectionCanceled` | 利用者がArtMeshの選択を取り消した | R31.3 |
 | `*AuthError{Reason string}` | `authenticated: false` | R4.5 |
@@ -340,9 +380,14 @@ choice, err := c.SelectArtMeshes(ctx, vts.ArtMeshSelection{Count: 3})
 | `(*Server) Tints() []Tint`、`Tint{Color color.NRGBA, MixWithLighting *float64, Match ArtMeshMatch}` | 受け取った色と対象を、順にすべて返す。失敗したものは含まない | R7.25 |
 | `Item` に、`vts.Item` と同じ詳しい項目を足す | 置いたアイテムの情報。`FrameCount` が0なら、動かない画像として -1 を返す | R7.30 |
 | `(*Server) SetItemFiles(...ItemFile)`、`ItemFile{Name, Type string, FrameCount int}` | PCにあるファイルを入れ替える。初めはない | R7.29 |
-| `(*Server) ItemRequests() []ItemRequest`、`ItemRequest{MessageType string, Data json.RawMessage}` | 受け付けた、アイテムを変える要求を、順にすべて返す | R7.31 |
+| `(*Server) ItemRequests() []Request`、`Request{MessageType string, Data json.RawMessage}` | 受け付けた、アイテムを変える要求を、順にすべて返す | R7.31 |
 | `(*Server) AnswerPermission(grant bool)` | 追加の許可を求められたときの答え。初めは許可する | R7.33 |
 | `(*Server) AnswerSelection(names ...string)`、`(*Server) CancelSelection()` | ArtMeshの選択を求められたときの答え。初めは、先頭から必要な数を選ぶ。数が合わなければ、本物と同じく決定できないので、応答しない | R7.33 |
+| `Model` に `Physics *Physics` を足す。`Physics{Enabled bool, Strength, Wind int, Groups []PhysicsGroup}`、`PhysicsGroup{ID, Name string, Strength, Wind float64}` | 今のモデルの物理演算。`nil` なら、使える物理演算がない | R7.35 |
+| `(*Server) SetEffects(...Effect)`、`Effect{ID string, Restricted bool, Settings []EffectSetting}`、`EffectSetting{ID, Type string, Activates bool, Value, Default string, Min, Max float64}` | 効果を入れ替える。初めはない | R7.35 |
+| `(*Server) SetPresets(names ...string)` | 画面効果のプリセットを入れ替える。初めはない | R7.35 |
+| `(*Server) SetNDI(NDI)`、`NDI{Active, NDI5, CustomResolution bool, Width, Height int}` | NDIの設定を変える | R7.35 |
+| `(*Server) SettingRequests() []Request` | 受け付けた、物理演算、画面効果、NDIを変える要求を、順にすべて返す | R7.37 |
 | `(*Server) Disconnect()` | 今ある接続を切る。新しい接続は受ける | R7.5 |
 | `(*Server) Close()` | 終わる | R7.1 |
 
@@ -359,6 +404,8 @@ choice, err := c.SelectArtMeshes(ctx, vts.ArtMeshSelection{Count: 3})
 段階5aの要求も、認証していなければ8番を返す(R7.27)。`Fail`、`Silence`、`Respond` は、最後に指定したものが効き、認証の確認より優先する。モデルの切り替えは、ないIDなら152番、そのうち16進数32文字でないものは151番(どちらも実機で確かめた)、空のIDなら取り外しとし、2秒の間隔は再現しない。移動は、すぐに終わったものとして位置を変え、角度は0以上360以下に直す(360は、実機と同じく360のまま)。範囲の検査はしない。必須の項目がなければ301番を返す。表情は、ファイル名の形が違えば600番と650番、なければ601番と651番を返す。色は、公式の決まりどおりに対象を数え、色がないか欠けていれば251番、範囲外なら252番を返す。対象の指定が空なら、実機と同じく0個で成功とする(R7.24, R7.25, R7.26)。動作の情報、フォルダ、光の色、顔は、公式の例と同じ形の決まった値を返す。
 
 段階5bの要求も、認証していなければ8番を返す(R7.34)。置くファイルがなければ751番を返す。順番は、指定がないか埋まっていれば、空いている次の順番にする(`failIfOrderTaken` が真なら756番)。順番は -30〜30 で、公式の例に合わせて0は使わない。空いている順番がなければ754番を返す。大きさ、位置、画像の形式の検査は再現しない。画像のデータは、許可がなければ9番を返し(R7.33)、許可があれば、確認の画面には「置く」と答えたことにする。断る場合は `Fail("ItemLoadRequest", 760)` を使う。「切れたら消す」指定のものは、置いた接続が切れたら消す(R7.30)。「このプラグインが置いたもの」は、認証したプラグインの名前で見分ける。移動、見た目、並べ方は、一覧に出る項目(順番、反転、コマ数、コマ、固定)だけを反映し、残りは記録だけにする。置いていないIDには、850番、900番、1050番、1250番を返す(R7.32)。
+
+段階5cの要求も、認証していなければ8番を返す(R7.39)。物理演算の上書きは、モデルがなければ700番、物理演算がなければ701番、指定がなければ703番、ない組なら704番、同じ組の重複なら706番を返す(R7.38)。受け付けた上書きは記録だけにし、時間が過ぎて戻る動きと、他のプラグインとの取り合い(702番)は再現しない。画面効果は、有効か、使っているプリセットの名前、設定の値を反映する(R7.36)。プリセットを読み込んでも、設定の値は変えない(中身を指定できないため)。設定のIDは、公式の決まりどおり、大文字と小文字、`_`、`-` を区別しない。1201〜1206番は公式の決まりどおりに返し、範囲の外の値は端の値にする。NDIは、解像度の誤りに551番を返し、3秒の間隔(550番)と許可(9番)は再現しない。必要なら `Fail` で指定する。
 
 `vtstest` は `vts` を使わず、JSONを直接書く。同じ誤りを両方に入れないためで、`vts` のテストからも循環なしで使える。
 
@@ -381,12 +428,16 @@ choice, err := c.SelectArtMeshes(ctx, vts.ArtMeshSelection{Count: 3})
 | `raw.go` | 名前を指定した要求と通知 |
 | `parameter.go` | パラメータの送信、一覧、作成と削除 |
 | `hold.go` | `Hold` |
+| `physics.go` | 物理演算の設定と上書き |
+| `effect.go` | 画面効果 |
+| `ndi.go` | NDIの設定 |
 | `errors.go` | 失敗の種類、トークンを伏せる処理 |
 | `vtstest/server.go` | 偽のサーバーの接続、認証、失敗の指定 |
 | `vtstest/scene.go` | 偽のサーバーのモデル、アイテム、ホットキー |
 | `vtstest/parameter.go` | 偽のサーバーのパラメータ |
 | `vtstest/model.go` | 偽のサーバーの、段階5aの要求 |
 | `vtstest/item.go` | 偽のサーバーの、段階5bの要求 |
+| `vtstest/setting.go` | 偽のサーバーの、段階5cの要求 |
 | `vtstest/event.go` | 偽のサーバーの通知 |
 
 ## 接続(R1)
@@ -408,7 +459,7 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 | ping係 | 接続ごと | 20秒ごとにpingを送る(R6.7) | その接続が終わる、pingの失敗 |
 | つなぎ直す係 | `Dial`(`Reconnect` が真のときだけ) | 切れたらつなぎ直し、認証と登録をやり直す(R18) | `Done` が閉じる |
 | 登録し直す係 | つなぎ直す係(登録1つにつき1つ) | 1回だけ登録し直す(R18.6) | 応答、10秒、接続の終わり。つなぎ直す係が終わりを待つ |
-| 保つ係 | `HoldParameters`(1回につき1つ) | 値を送り直す(R13.2) | `Stop`、送信の失敗、`Done` が閉じる |
+| 保つ係 | `HoldParameters`、`HoldPhysics`(1回につき1つ) | 値を送り直す(R13.2, R32.7) | `Stop`、送信の失敗、`Done` が閉じる |
 
 - 上の3つは、接続の寿命を表す `context`(以下「寿命」)を使う。**利用者の `ctx` は渡さない。** `coder/websocket` は、読み書き中に `context` が中断されると接続全体を閉じるため(R2.5)
 - 応答の受け渡しには、要求ごとに容量1のチャネルを使う。待つ側がいなくなっても、読む係は止まらない
@@ -543,6 +594,37 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 - **クリックから固定(R29.3):** 通知の `hitInfo` を `PinPosition` に変えるので、そのまま `ItemPin.At` に渡せる。`hitInfo` の `angle` と `size` は、公式が「今は意味がない」としているので渡さない
 - **必要な項目が欠けた通知(R17.20)** は、今までの種類と同じ流れで、その登録だけを終わらせる
 
+## 物理演算、画面効果、NDI(R32〜R34)
+
+`HoldPhysics` のほかは「1つの要求の流れ」をそのまま使い、goroutineも状態も増やさない。変えた画面効果をライブラリは覚えないので、つなぎ直しても閉じても、送り直しも戻しもしない(R33.14)。
+
+| 関数 | 送る `messageType` | 送る `data` |
+|---|---|---|
+| `Physics` | `GetCurrentModelPhysicsRequest` | なし |
+| `OverridePhysics`、`HoldPhysics` | `SetCurrentModelPhysicsRequest` | `strengthOverrides` と `windOverrides`。1つにつき、公式の4項目(`id`、`value`、`setBaseValue`、`overrideSeconds`)すべて |
+| `PostProcessing` | `PostProcessingListRequest` | `fillPostProcessingPresetsArray` と `fillPostProcessingEffectsArray` を、どちらも `false` |
+| `PostProcessingPresets`、`Effects` | 同上 | 必要な1つだけを `true`。`Effects` でIDがあれば `effectIDFilter` |
+| `SetPostProcessing`、`LoadPostProcessingPreset`、`ChangeEffects` | `PostProcessingUpdateRequest` | 下の表 |
+| `NDI` | `NDIConfigRequest` | `setNewConfig` を `false` だけ |
+| `SetNDI` | 同上 | 公式の6項目すべて。幅と高さがどちらも0なら、どちらも -1 |
+
+| 項目 | `SetPostProcessing` | `LoadPostProcessingPreset` | `ChangeEffects` |
+|---|---|---|---|
+| `postProcessingOn` | 引数のまま | `KeepOff` の逆 | `KeepOff` の逆 |
+| `setPostProcessingPreset`、`presetToSet` | `false`、送らない | `true`、名前 | `false`、送らない |
+| `setPostProcessingValues`、`postProcessingValues` | `false`、送らない | `false`、送らない | `true`、`Values`(なければ空の一覧) |
+| `postProcessingFadeTime` | 0 | `Fade` の秒数 | `Fade` の秒数 |
+| `setAllOtherValuesToDefault`、`usingRestrictedEffects` | `false` | `false` | `ResetOthers`、`UseRestricted` |
+| `randomizeAll` | `false` | `false` | `false` |
+
+- **`map` で受け取る:** 組も効果の設定も、同じIDを2回書けない。IDの順に並べて送るので、同じ指定なら同じJSONになる。表記だけが違う重複(`Bloom_Strength` と `bloom-strength`)は、VTube Studioの1205番をそのまま返す
+- **送る前の失敗:** 上書きの指定がない、時間が0.5秒より短いか5秒より長い(R32.6)、プリセットの名前が空、`Values` も `ResetOthers` もない、設定のIDが空(R33.12)、幅と高さの片方だけか負の値(R34.3)。NaNと無限大は、JSONに変えるときに失敗する
+- **上書きを保つ(R32.7):** 下の「値を保つ」と同じ係を使う。1回の時間を2秒にするのは、送り直しが3回続けて遅れても切れず、やめた後に長く残らないため。`Set` で外した組は、前の上書きの残りの時間(長くて2秒)だけ続く。モデルを切り替えると、組がない(704番)か、モデルがない(700番)失敗で終わることがあるので、説明に書く
+- **効果の値(R33.4):** 種類ごとの `〜Value` と `〜Default` を文字にする。小数は、指数を使わない、いちばん短い形。真偽値は `true` と `false`。種類に合う値の項目が応答になければ `ErrUnexpectedResponse`
+- **必要な項目(R32.3, R33.13, R34.4):** `Physics` は `modelLoaded` と、読み込まれていれば `modelHasPhysics`、`physicsSwitchedOn`、`baseStrength`、`baseWind`、`physicsGroups`、組の `groupID`。`PostProcessing` は `postProcessingActive` と `canSendPostProcessingUpdateRequestRightNow`。`PostProcessingPresets` は `postProcessingPresets`。`Effects` は `postProcessingEffects`、効果の `enumID` と `effectIsActive`、`configEntries`、設定の `enumID` と `type`。変える3つは `postProcessingActive`。`NDI` と `SetNDI` は、`setNewConfig` を除く5つ
+- **応答の大きさ:** 効果の一覧は、設定258個で200KBほど。受信の上限(10MiB)に収まる
+- **NDI(R34.5):** 550番も9番も、そのまま返す。公式の説明では、公開ベータ版で許可が必要になったので、必要なら `RequestPermission(ctx, PermissionControlNDI)` を先に呼ぶよう、説明に書く
+
 ## 名前を指定した要求と通知(R24)
 
 - `Request` は、名前が `Request` で終わり、前に1文字以上あることを確かめてから、同じ流れで送る。`data` は、JSONとして読め、`{` で始まることを確かめる(R24.3)。送るときに空白が詰められることはあるが、値は変わらない(R24.1)
@@ -552,7 +634,9 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 - 通知の内容はJSONのまま渡すので、R16.8の「必要な項目」はない。どの内容でも登録は終わらない
 - 利用者の `ctx` の扱い、切断、つなぎ直しも、他の要求と通知と同じ
 
-## 値を保つ(R13)
+## 値を保つ(R13、R32.7)
+
+`HoldParameters` と `HoldPhysics` は、同じ係を使う。違うのは、送る要求の種類と、内容をJSONに変える関数だけで、`Hold[T]` がこの2つを持つ。失敗の文には、送る要求の種類を入れる。
 
 **始めるとき:**
 
@@ -707,6 +791,13 @@ pingそのものを5秒以内に書けないときも、切断になる。`coder
 | アイテムの関数に、IDやファイル名を文字で渡す | 文字の引数が並び、取り違えてもビルドが通る |
 | ホットキーとアイテムの種類の定数を作る | 24種類あり、後から増える。今の要件では文字で足りる |
 | 名前から、一覧を取ってIDを探す | 要求が1つ増える。公式が名前を受け付ける |
+| 物理演算に、`Hold` とは別の型を作る | 同じ5つの操作と、同じ説明が2組になる。`Subscription[E]` と同じく、型引数で足りる |
+| 物理演算の組の指定を、IDと値の組の一覧で受け取る | 同じ組を2回書けて、VTube Studioの失敗になる |
+| 上書きの時間を、範囲の端の値に直して送る | 10秒を頼んだ人が、5秒で戻ることに気づけない |
+| `ChangeEffects` で、画面効果の今の有効か無効かを調べてから送る | 要求が増え、調べた後に利用者が変えると、それを戻してしまう |
+| 効果の設定の値を、種類ごとの型で受け取る | 種類が6つあり、公式も文字で受け取る。一覧の値を、そのまま渡して戻せるほうが使いやすい |
+| 画面効果の3つの操作を、1つの関数にする | プリセットと値は同時に指定できない。分ければ、誤った組み合わせを書けない |
+| `SetNDI` で、指定のない項目を今の値で埋める | 要求が増え、3秒の間隔に当たることがある |
 | 値を保つ間、利用者の `ctx` を使い続ける | 最初の送信に期限を付けると、期限が来たときに保つことも終わってしまう |
 | 送信が失敗しても、保つことを続ける | 失敗に気づきにくく、他のプラグインとの取り合いになる |
 | 接続ごとに1つだけ保ち、値を混ぜる | 1つの誤りで、関係のない値も止まる |

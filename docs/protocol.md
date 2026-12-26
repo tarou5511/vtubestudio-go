@@ -184,6 +184,41 @@
 - 画面をAPIから閉じる方法は書かれていない
 - 実機(2026-12-26、T52): 取り消すと `success: false` で、`activeArtMeshes` は空、`inactiveArtMeshes` はすべてのArtMeshになった。画面が開いている間の2つ目の要求は、すぐに1001番になった
 
+## 物理演算
+
+確認元の `README.md`(版は上と同じ、確認日: 2026-12-26)。
+
+- `GetCurrentModelPhysicsRequest` は、`modelLoaded`、`modelName`、`modelID`、`modelHasPhysics`、`physicsSwitchedOn`、`usingLegacyPhysics`、`physicsFPSSetting`(30、60、120。-1 はアプリと同じ)、`baseStrength`、`baseWind`(0〜100の整数)、`apiPhysicsOverrideActive`、`apiPhysicsOverridePluginName`、`physicsGroups`(`groupID`、`groupName`、`strengthMultiplier`、`windMultiplier`)を返す。APIで上書きした値は、ここに入らない
+- `SetCurrentModelPhysicsRequest` は、`strengthOverrides` と `windOverrides` に、`id`、`value`、`setBaseValue`(真なら全体の値で、`id` は空でよい)、`overrideSeconds`(0.5〜5)を並べる。値も時間も、範囲の外は端の値に変えられる。応答は空
+- 上書きは、時間が過ぎると元に戻る。続けるには送り直す。途中でやめる命令はない
+- 一度に操作できるプラグインは1つ。すべての上書きの時間が過ぎると、ほかのプラグインが使える。利用者が物理演算を無効にしていると、APIから有効にはできない
+- 番号: 700 モデルなし、701 物理演算がない、702 ほかのプラグインが操作中、703 上書きの指定がない、704 組がない、705 値がない、706 組の重複
+- 未確認: 利用者が無効にしているときに上書きを求めた結果。続けて送ったときに、前の要求だけにあった組の時間が残るか。切れたときに、上書きがすぐに終わるか
+
+## 画面効果
+
+確認元の `README.md` と `Files/EffectConfigs.cs`(確認日: 2026-12-26)。
+
+- `PostProcessingListRequest` は、`fillPostProcessingPresetsArray`、`fillPostProcessingEffectsArray`、`effectIDFilter`(512個まで)を取る。プリセットの一覧はファイルを読むので、よく送るなら求めない。効果の一覧は大きい(公式の例では、効果29個、設定258個)
+- 応答は `postProcessingSupported`、`postProcessingActive`、`canSendPostProcessingUpdateRequestRightNow`、`restrictedEffectsAllowed`、`presetIsActive`、`activePreset`、`activeEffectCount`、各種の数、`postProcessingEffects`、`postProcessingPresets`
+- 効果は `internalID`、`enumID`、`explanation`、`effectIsActive`、`effectIsRestricted`、`configEntries`。設定は `internalID`、`enumID`、`explanation`、`type`(`Float`、`Int`、`Bool`、`String`、`Color`、`SceneItem`。公式の例には小文字の `color` もある)、`activationConfig` と、種類ごとの値(`〜Value`、`〜Default`、小数と整数は `〜Min` と `〜Max`、色は `colorHasAlpha`)。種類に合わない項目は無視する
+- `activationConfig` が真の設定のどれかが0より大きいと、その効果が働く
+- `PostProcessingUpdateRequest` は、`postProcessingOn`、`setPostProcessingPreset` と `presetToSet`、`setPostProcessingValues` と `postProcessingValues`(`configID` と文字の `configValue`)、`postProcessingFadeTime`(0〜2秒)、`setAllOtherValuesToDefault`、`usingRestrictedEffects`、`randomizeAll`、`randomizeAllChaosLevel` を取る。プリセットと値は同時に指定できず、どちらもなしにはできる。有効と無効を「変えない」とする指定は書かれていない
+- 応答は `postProcessingActive`、`presetIsActive`、`activePreset`、`activeEffectCount`
+- IDは、大文字と小文字、`_`、`-` を区別しない。小数と整数の値は、範囲の外なら端の値に変えられる。色は `77CCAAFF` の形
+- 短い間隔で送り続けない。なめらかに変えるには、変わる時間を使う
+- 番号: 1150 効果の指定が多すぎる、1200 画面が開いていて今は変えられない、1201 時間の誤り、1202 プリセットと値の両方、1203 プリセットがない、1204 IDか値の誤り、1205 IDの重複、1206 制限付きの効果が許可されていない
+- 未確認: 切れた後も、変えた効果が残るか。値の一覧が空で `setAllOtherValuesToDefault` が真のときの動き
+
+## NDI
+
+確認元の `README.md` と `Permissions/README.md`(確認日: 2026-12-26)。
+
+- `NDIConfigRequest` は、`setNewConfig`(偽なら調べるだけ)、`ndiActive`、`useNDI5`、`useCustomResolution`、`customWidthNDI`、`customHeightNDI` を取り、今の設定を同じ形で返す。幅と高さは256〜8192で、幅は16、高さは8の倍数。両方とも -1 なら解像度を変えない
+- 3秒より短い間隔で送ると550番になる。551番は解像度の誤り
+- 公式には、公開ベータ版で `ControlNDISettings` の許可が必要になったと書かれている。実機の1.35.10の許可の一覧には、この許可がなかった(T52)
+- 未確認: 1.35.10で、許可なしで使えるか。調べるだけの要求にも3秒の間隔が必要か
+
 ## パラメータの送信
 
 確認日: 2026-12-25(版は上と同じ)
