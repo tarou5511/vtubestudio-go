@@ -409,14 +409,12 @@ func (s *Server) sortItem(data json.RawMessage) (object, int, string) {
 	if i := s.current(); i >= 0 {
 		m = s.models[i]
 	}
+	// 実機の1.35.10は、UseSpecialID のとき、前の側は真、後ろの側は偽を返した。
 	found := func(kind, name string) bool {
-		if kind == special { // 本物が何を返すかは未確認
-			return m.Loaded
-		}
 		return kind == "UseArtMeshID" && slices.ContainsFunc(m.ArtMeshes, func(a ArtMesh) bool { return a.Name == name })
 	}
 	return object{"itemInstanceID": d.ID, "modelLoaded": m.Loaded, "modelID": m.ID, "modelName": m.Name,
-		"loadedModelHadRequestedFrontLayer": found(d.SetFront, d.Front),
+		"loadedModelHadRequestedFrontLayer": d.SetFront == special && m.Loaded || found(d.SetFront, d.Front),
 		"loadedModelHadRequestedBackLayer":  found(d.SetBack, d.Back)}, 0, ""
 }
 

@@ -160,7 +160,9 @@
 - 実機: 置いた画像の `fileName` は `api_temp_item_77a75832_vts-survey.png` の形。同じ画像を同じ名前で3回置くと、3回とも同じ名前になった。種類は `PNG` で、`framerate`、`frameCount`、`currentFrame` はどれも -1
 - 実機: ないIDの番号は、見た目 850、移動 900、固定を外す 1050、挟む 1250。移動では、残りのアイテムは動いた
 - 実機: ArtMeshを選ぶ画面が開いている間は、アイテムを消す要求が800番になった
-- 未確認: `size` を省略したときの大きさ(一覧に入らない)
+- 実機(2026-12-26、T64): `setFrontOrder` を `UseSpecialID` にすると、`FullyInFront` でも `FullyInBack` でも `loadedModelHadRequestedFrontLayer` は `true`。`setBackOrder` を `UseSpecialID`(`FullyInBack`)にすると、`loadedModelHadRequestedBackLayer` は `false`(1回だけ、後ろの側だけを変えて確認)
+- 実機(T64): クリックの通知の位置をそのまま `ItemPinRequest` に渡すと、その部品に固定できた。残すように置いたアイテムは、つなぎ直した後も、自分のものとして消せた
+- 未確認: `size` を省略したときの大きさ(一覧に入らない)。後ろの側に、あるArtMeshを指定したときの `loadedModelHadRequestedBackLayer`。動くアイテムの再生と停止。明るさと不透明度の範囲
 
 ## 追加の許可
 

@@ -362,7 +362,7 @@ func TestR7_32_Sort(t *testing.T) {
 	want(sort("Unchanged", "Eye", "Unchanged", "Eye"), false, false)
 	wantError(t, ask(t, c, itemSortType, `"itemInstanceID":"none","setSplitPoint":"Unchanged","setFrontOrder":"Unchanged","setBackOrder":"Unchanged"`), 1250)
 	want(sort("UseSpecialID", "FullyInFront", "Unchanged", ""), true, false)
-	want(sort("Unchanged", "", "UseSpecialID", "FullyInBack"), false, true)
+	want(sort("Unchanged", "", "UseSpecialID", "FullyInBack"), false, false) // 実機の1.35.10と同じ
 	wantError(t, sort("Wrong", "", "Unchanged", ""), 1251)
 	wantError(t, sort("UseSpecialID", "Wrong", "Unchanged", ""), 1252)
 	wantError(t, sort("Unchanged", "", "UseSpecialID", "FullyInFront"), 1253)

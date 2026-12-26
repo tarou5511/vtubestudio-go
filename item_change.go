@@ -176,7 +176,7 @@ type ItemSortResult struct {
 	ModelID     string
 	ModelName   string
 	FrontFound  bool // ItemSort.Front の挟む先が、今のモデルにあったか。変えなければ偽
-	BackFound   bool // ItemSort.Back の挟む先が、今のモデルにあったか。変えなければ偽
+	BackFound   bool // ItemSort.Back の挟む先が、今のモデルにあったか。変えないときと FullyBehind では偽
 }
 
 // SortItem は、itemID のアイテムを、モデルの部品の間に挟む。
