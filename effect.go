@@ -29,7 +29,7 @@ type PostProcessingStatus struct {
 // Effect は、画面効果の1つ。
 type Effect struct {
 	ID          string // Bloom など。Effects に渡せる
-	Explanation string // VTube Studio の説明。英語
+	Explanation string // VTube Studio の説明。言葉は、VTube Studio の表示の言語になる
 	Active      bool   // 働いているか
 	Restricted  bool   // 制限付きか。モデルを意図しない形にゆがめることがある
 	Settings    []EffectSetting
@@ -38,7 +38,7 @@ type Effect struct {
 // EffectSetting は、画面効果の設定の1つ。
 type EffectSetting struct {
 	ID          string // Bloom_Strength など。EffectChange.Values に使う
-	Explanation string // VTube Studio の説明。英語
+	Explanation string // VTube Studio の説明。言葉は、VTube Studio の表示の言語になる
 	Type        string // Float、Int、Bool、String、Color、SceneItem。ほかの種類なら、届いた文字のまま
 	Activates   bool   // 効果を働かせる設定か。どれかが0より大きいと、効果が働く
 
