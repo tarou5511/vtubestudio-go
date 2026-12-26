@@ -2,11 +2,23 @@
 
 [VTube Studio](https://denchisoft.com/) の公開APIをGoから使うためのライブラリ(非公式)。
 
-**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、モデルの切り替えと移動、表情、ArtMeshの色と選択、アイテムを置く・動かす・モデルに固定する操作、物理演算の上書き、画面効果、NDIの設定、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。VTube Studio 1.35.10で動くことを確かめました。ただし、動くアイテムの再生と停止、アイテムをすべて消す操作は、まだ偽のサーバーでしか試していません。追跡、背景、モデルの設定の通知は、登録できることだけを確かめ、届く所までは試していません。予定は [docs/decisions.md](docs/decisions.md) にあります。
+できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、モデルの切り替えと移動、表情、ArtMeshの色と選択、アイテムを置く・動かす・モデルに固定する操作、物理演算の上書き、画面効果、NDIの設定、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。VTube Studio 1.35.10で動くことを確かめました。ただし、動くアイテムの再生と停止、アイテムをすべて消す操作は、まだ偽のサーバーでしか試していません。追跡、背景、モデルの設定の通知は、登録できることだけを確かめ、届く所までは試していません。目的と設計の判断は [docs/decisions.md](docs/decisions.md) にあります。
+
+版の番号が0で始まる間は、公開する名前や動きが変わることがあります。
 
 ## 使い方
 
 Go 1.26以降が必要です。VTube Studioの設定で「Allow Plugin API access」をオンにしておきます。
+
+```
+go get github.com/tarou5511/vtubestudio-go
+```
+
+パッケージの名前は `vts` です。
+
+```go
+import vts "github.com/tarou5511/vtubestudio-go"
+```
 
 ```go
 c, err := vts.Dial(ctx, nil) // ws://localhost:8001
@@ -121,11 +133,13 @@ ArtMeshに付けた色は、接続が切れると元に戻ります。`Reconnect
 
 ## 見本アプリ
 
-ブラウザから今のモデルを操作する、手元の操作盤です。VTube Studioがなくても、このリポジトリを取得して、`-demo` で試せます。
+ブラウザから今のモデルを操作する、手元の操作盤です。VTube Studioがなくても、`-demo` で試せます。
 
 ```
-go run ./examples/panel -demo
+go run github.com/tarou5511/vtubestudio-go/examples/panel@latest -demo
 ```
+
+このリポジトリを取得しているなら、`go run ./examples/panel -demo` でも動きます。
 
 ![操作盤の画面。ホットキー、表情、色、風の操作と、実行されたホットキーの記録が並ぶ](docs/panel.png)
 
