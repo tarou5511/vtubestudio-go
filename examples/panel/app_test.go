@@ -4,15 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/tarou5511/vtubestudio-go/vtstest"
 )
 
@@ -109,6 +115,53 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	}
 }
 
+// record は、s の前に立つ中継を作り、そのURLと、通った要求を返す関数を返す。
+func record(t *testing.T, s *vtstest.Server) (url string, requests func(messageType string) []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var all []string
+	pipe := func(ctx context.Context, from, to *websocket.Conn, seen func(string)) {
+		for {
+			kind, b, err := from.Read(ctx)
+			if err != nil {
+				return
+			}
+			seen(string(b))
+			if to.Write(ctx, kind, b) != nil {
+				return
+			}
+		}
+	}
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		in, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer in.CloseNow()
+		out, _, err := websocket.Dial(t.Context(), s.URL, nil)
+		if err != nil {
+			return
+		}
+		defer out.CloseNow()
+		go func() {
+			defer in.CloseNow()
+			pipe(t.Context(), out, in, func(string) {})
+		}()
+		pipe(t.Context(), in, out, func(b string) { mu.Lock(); defer mu.Unlock(); all = append(all, b) })
+	}))
+	t.Cleanup(relay.Close)
+	return "ws" + strings.TrimPrefix(relay.URL, "http"), func(messageType string) (list []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, b := range all {
+			if strings.Contains(b, `"messageType":"`+messageType+`"`) {
+				list = append(list, b)
+			}
+		}
+		return list
+	}
+}
+
 func TestR35_7_TokenStore(t *testing.T) {
 	t.Parallel()
 	s := tokenStore{path: filepath.Join(t.TempDir(), "new", "token")}
@@ -196,6 +249,61 @@ func TestR35_4_WaitForStart(t *testing.T) {
 	}
 }
 
+// 返事をしない相手でも、期限が来たら示し、間を空けてから次を試す。
+func TestR35_4_Silent(t *testing.T) {
+	t.Parallel()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var conns atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			conns.Add(1)
+		}
+	}()
+	short := func(a *app) { a.limit, a.retry = 100*ms, time.Hour }
+	a := start(t, newServer(t), tokenStore{}, short, func(a *app) { a.url = "ws://" + l.Addr().String() })
+	wait(t, a, "つながらない説明", func(s state) bool { return strings.Contains(s.Message, "ポート") })
+	time.Sleep(100 * ms)
+	if n := conns.Load(); n != 1 {
+		t.Errorf("待たずに %d回つないだ", n)
+	}
+
+	// つながった後に返事がなければ、起動やポートのせいにしない。
+	for _, request := range []string{"AuthenticationRequest", "EventSubscriptionRequest"} {
+		s := newServer(t)
+		s.Silence(request)
+		got := wait(t, start(t, s, tokenStore{}, short), request+" の説明", func(s state) bool { return s.Phase == phaseOffline && s.Message != "" })
+		if !strings.Contains(got.Message, "応答") || strings.Contains(got.Message, "ポート") {
+			t.Errorf("%s: %q", request, got.Message)
+		}
+	}
+	s := newServer(t)
+	s.Silence("HotkeysInCurrentModelRequest")
+	wait(t, start(t, s, tokenStore{}, short), "一覧の説明", func(s state) bool { return s.Phase == phaseReady && strings.Contains(s.Stale, "応答") })
+}
+
+// 認証の返事がないだけなら、保存したトークンを捨てない。
+func TestR35_6_KeepToken(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	store := tokenStore{path: filepath.Join(t.TempDir(), "token")}
+	waitPhase(t, start(t, s, store), phaseReady)
+	s.Fail("AuthenticationTokenRequest", 50) // もう一度求めたら、許可がないことになる
+	s.Silence("AuthenticationRequest")
+	a := start(t, s, store, func(a *app) { a.limit = 100 * ms })
+	wait(t, a, "応答なし", func(s state) bool { return s.Phase == phaseOffline && s.Message != "" })
+	s.Reset("AuthenticationRequest")
+	waitPhase(t, a, phaseReady)
+}
+
 func TestR35_5_Asking(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
@@ -217,7 +325,7 @@ func TestR35_6_Denied(t *testing.T) {
 	s := newServer(t)
 	s.Fail("AuthenticationTokenRequest", 50)
 	a := start(t, s, tokenStore{})
-	if got := waitPhase(t, a, phaseRefused); got.Message == "" {
+	if got := waitPhase(t, a, phaseRefused); !strings.Contains(got.Message, "断られ") {
 		t.Error("断られたことを示さない")
 	}
 	s.Reset("AuthenticationTokenRequest") // ここからは、求めれば許可される
@@ -292,9 +400,12 @@ func TestR35_6_Revoked(t *testing.T) {
 	time.Sleep(100 * ms)
 	waitPhase(t, a, phaseRefused)
 	s.Reset("HotkeyTriggerRequest")
+	notify(a.revoked) // 同時に失敗した、ほかの操作の分
 	if err := a.askPermission(); err != nil {
 		t.Fatal(err)
 	}
+	waitPhase(t, a, phaseReady)
+	time.Sleep(100 * ms)
 	waitPhase(t, a, phaseReady)
 	// 何も押さなくても、保っている風で気づく。
 	if err := a.setWind(t.Context(), true, 50); err != nil {
@@ -326,6 +437,25 @@ func TestR35_8_Reconnect(t *testing.T) {
 	if got.Model != "Hijiki" || len(got.Hotkeys) != 1 {
 		t.Errorf("取り直していない: %+v", got)
 	}
+}
+
+// つなぎ直した後に、通知だけ登録できなかった。
+func TestR35_8_NoSubscription(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	a := ready(t, s)
+	if err := a.tint(t.Context(), "#ff0000"); err != nil {
+		t.Fatal(err)
+	}
+	s.Fail("EventSubscriptionRequest", 9999)
+	s.Disconnect()
+	if got := waitPhase(t, a, phaseOffline); got.Color != "" {
+		t.Errorf("切れた後の色 = %q", got.Color)
+	}
+	s.Reset("EventSubscriptionRequest")
+	waitPhase(t, a, phaseReady)
+	trigger(s, "h1", "Smile")
+	wait(t, a, "通知", func(s state) bool { return len(s.Log) == 1 })
 }
 
 func TestR36_1_State(t *testing.T) {
@@ -366,6 +496,22 @@ func TestR36_3_Expression(t *testing.T) {
 		}
 		wait(t, a, "切り替えた後の状態", func(s state) bool { return s.Expressions[0].Active == on && s.Expressions[1].Active })
 	}
+}
+
+// 返事がなくても、実行されていることがある。今の状態を取り直す。
+func TestR36_3_NoResponse(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	a := start(t, s, tokenStore{}, func(a *app) { a.limit = 200 * ms })
+	waitPhase(t, a, phaseReady)
+	s.Silence("ExpressionActivationRequest")
+	m := akari()
+	m.Expressions[0].Active = true
+	s.SetModels(m)
+	if err := a.setExpression(t.Context(), "Smile.exp3.json", true); err == nil {
+		t.Error("応答がないのに成功した")
+	}
+	wait(t, a, "今の状態", func(s state) bool { return s.Expressions[0].Active })
 }
 
 func TestR36_4_Tint(t *testing.T) {
@@ -600,11 +746,15 @@ func TestR36_8_Failures(t *testing.T) {
 		}
 		s.Silence(tt.request)
 		begin := time.Now()
-		if err := tt.call(); err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "応答") {
+		if err := tt.call(); err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "応答") ||
+			!strings.Contains(err.Error(), "届いて") { // 届いて、実行されたかもしれない
 			t.Errorf("%s の応答なし: %v", tt.request, err)
 		}
 		if d := time.Since(begin); d > time.Second {
 			t.Errorf("%s: %v かかった", tt.request, d)
+		}
+		if got := current(t, a); tt.request == "ColorTintRequest" && got.Color != "" || got.Wind.On {
+			t.Errorf("%s: 失敗したのに、変わったと示した: %+v", tt.request, got)
 		}
 		s.Reset(tt.request)
 		if err := tt.call(); err != nil {
@@ -613,6 +763,29 @@ func TestR36_8_Failures(t *testing.T) {
 	}
 	if n := len(s.Triggered()); n != 1 {
 		t.Errorf("ホットキーの実行 = %d回", n)
+	}
+}
+
+// 絞り込まずに登録し、失敗した操作は送り直さない。
+func TestR36_8_R37_2_Requests(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	url, requests := record(t, s)
+	a := start(t, s, tokenStore{}, func(a *app) { a.url = url })
+	waitPhase(t, a, phaseReady)
+	list := requests("EventSubscriptionRequest")
+	if len(list) != 2 || !slices.ContainsFunc(list, func(b string) bool {
+		return strings.Contains(b, "HotkeyTriggeredEvent") && strings.Contains(b, `"config":{}`)
+	}) {
+		t.Errorf("登録 = %v", list)
+	}
+	s.Fail("HotkeyTriggerRequest", 200)
+	if err := a.triggerHotkey(t.Context(), "h1"); err == nil || !strings.Contains(err.Error(), "多すぎ") {
+		t.Errorf("err = %v", err)
+	}
+	time.Sleep(50 * ms)
+	if n := len(requests("HotkeyTriggerRequest")); n != 1 {
+		t.Errorf("%d回送った", n)
 	}
 }
 

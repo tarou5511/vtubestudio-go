@@ -61,6 +61,7 @@ func (a *app) handler(port int) http.Handler {
 //
 // CrossOriginProtection は、ほかのサイトのページからの操作を断る。ただし、ほかのサイトが
 // 自分の名前を 127.0.0.1 に向け直すと、同じサイトからに見えるので、Host も確かめる。
+// ほかのサイトがこの画面を透明にして重ね、利用者に押させることは、frame-ancestors で防ぐ。
 func guard(port int, next http.Handler) http.Handler {
 	next = http.NewCrossOriginProtection().Handler(next)
 	hosts := map[string]bool{fmt.Sprintf("127.0.0.1:%d", port): true, fmt.Sprintf("localhost:%d", port): true}

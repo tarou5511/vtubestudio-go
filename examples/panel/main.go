@@ -23,6 +23,8 @@ import (
 // quitLimit は、終わるのを待つ長さ。返事をしない相手とは、閉じるのに5秒近くかかる(R35.9)。
 const quitLimit = 4500 * time.Millisecond
 
+const defaultPort = 8787
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -35,7 +37,7 @@ func main() {
 func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("panel", flag.ContinueOnError)
 	flags.SetOutput(io.Discard) // 失敗の文は、main が出す
-	port := flags.Int("port", 8787, "画面のポート番号")
+	port := flags.Int("port", defaultPort, "画面のポート番号")
 	url := flags.String("vts", "", "VTube Studioの接続先(初めは ws://localhost:8001)")
 	demo := flags.Bool("demo", false, "VTube Studioなしで試す")
 	switch err := flags.Parse(args); {

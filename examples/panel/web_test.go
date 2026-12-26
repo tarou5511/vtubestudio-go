@@ -227,6 +227,28 @@ func TestR38_3_NoToken(t *testing.T) {
 	if err := broken.save(token); err == nil || strings.Contains(err.Error(), token) {
 		t.Error("保存の失敗の文が違う")
 	}
+	// 保存に失敗した、切れた、無効になった後も出さない。
+	url, requests := record(t, s)
+	a = start(t, s, broken, func(a *app) { a.url = url })
+	old := token
+	check := func(p phase) state {
+		t.Helper()
+		got := waitPhase(t, a, p)
+		b, _ := json.Marshal(got)
+		for _, m := range regexp.MustCompile(`"authenticationToken":"([^"]+)"`).FindAllStringSubmatch(strings.Join(requests("AuthenticationRequest"), ""), -1) {
+			if token = m[1]; bytes.Contains(b, []byte(token)) {
+				t.Errorf("%s の状態にトークンがある", p)
+			}
+		}
+		return got
+	}
+	if s := check(phaseReady); s.Notice == "" || token == old {
+		t.Error("保存に失敗していないか、新しいトークンを見つけられない")
+	}
+	s.RevokeTokens()
+	s.Disconnect()
+	check(phaseReconnecting)
+	check(phaseRefused)
 }
 
 // 画面は、届いた文字を文字のまま入れる。ブラウザでの見え方は、手で確かめる。
@@ -243,8 +265,8 @@ func TestR38_4_Q4_Page(t *testing.T) {
 		if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), want) || len(b) == 0 {
 			t.Errorf("%s: %d %s", path, res.StatusCode, res.Header.Get("Content-Type"))
 		}
-		if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") || strings.Contains(csp, "unsafe") {
-			t.Errorf("%s: CSP = %q", path, csp)
+		if h := res.Header; h.Get("Content-Security-Policy") != "default-src 'self'; frame-ancestors 'none'" || h.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: 守る指定 = %v", path, h)
 		}
 		if m := regexp.MustCompile(`(?i)innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|https?://|data:|\son\w+="|<script>|\sstyle="`).Find(b); m != nil {
 			t.Errorf("%s に %s がある", path, m)
@@ -365,6 +387,9 @@ func TestR35_1_R35_2_R35_9_R38_1_Run(t *testing.T) {
 }
 
 func TestR35_2_R35_3_BadArguments(t *testing.T) {
+	if defaultPort != 8787 { // R35.1
+		t.Errorf("初めのポート = %d", defaultPort)
+	}
 	useConfigDir(t)
 	used, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

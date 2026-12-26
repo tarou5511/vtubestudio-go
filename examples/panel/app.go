@@ -141,7 +141,11 @@ type account struct {
 
 // run は、ctx が終わるまで、VTube Studio とのつながりを保つ。
 func (a *app) run(ctx context.Context) {
-	defer a.watchers.Wait()
+	defer func() {
+		a.windLock <- struct{}{} // 途中の風の操作が、もう係を増やさないのを待つ
+		<-a.windLock
+		a.watchers.Wait()
+	}()
 	var acc account
 	var err error
 	if acc.token, err = a.tokens.load(); err != nil {
@@ -149,7 +153,9 @@ func (a *app) run(ctx context.Context) {
 	}
 	for ctx.Err() == nil {
 		c, err := a.dial(ctx)
+		reason := "VTube Studioにつながりません。起動しているか、ポート番号、「Allow Plugin API access」の設定を確かめてください。"
 		if err == nil {
+			reason = "VTube Studioとのやり取りに失敗しました。つなぎ直します。"
 			err = a.session(ctx, c, &acc)
 			a.update(func(*state) { a.client = nil })
 			c.Close() // 風も終わる
@@ -164,7 +170,7 @@ func (a *app) run(ctx context.Context) {
 		}
 		a.update(func(s *state) {
 			s.Phase, s.Color = phaseOffline, ""
-			s.Message = "VTube Studioにつながりません。起動しているか、ポート番号、「Allow Plugin API access」の設定を確かめてください。(" + describe(err) + ")"
+			s.Message = reason + "(" + describe(err) + ")"
 		})
 		select {
 		case <-time.After(a.retry):
@@ -398,6 +404,7 @@ func describe(err error) string {
 		{vts.ErrAPIDisabled, "VTube Studioの設定で、「Allow Plugin API access」がオフになっています"},
 		{vts.ErrNoModelLoaded, "モデルが読み込まれていません"},
 		{vts.ErrHotkeyNotFound, "今のモデルに、このホットキーがありません"},
+		{vts.ErrHotkeyQueueFull, "実行を待つホットキーが多すぎます"},
 		{vts.ErrHotkeyCooldown, "続けて実行できません。少し待ってください"},
 		{vts.ErrHotkeyUnavailable, "今は実行できません"},
 		{vts.ErrExpressionNotFound, "今のモデルに、この表情がありません"},

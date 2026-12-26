@@ -23,10 +23,14 @@ func (a *app) use(ctx context.Context, what string, f func(context.Context, *vts
 	if c != nil && phase == phaseReady {
 		err = a.within(ctx, func(ctx context.Context) error { return f(ctx, c) })
 	}
-	if err != nil {
-		return fmt.Errorf("%s: %s", what, describe(err))
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, vts.ErrDisconnected), errors.Is(err, vts.ErrNoResponse):
+		// 返事がないだけで、実行されたかもしれない。押し直すと2回になることがある。
+		return fmt.Errorf("%s: %s。届いていることもあるので、モデルを確かめてください", what, describe(err))
 	}
-	return nil
+	return fmt.Errorf("%s: %s", what, describe(err))
 }
 
 func (a *app) askPermission() error {
@@ -46,12 +50,15 @@ func (a *app) triggerHotkey(ctx context.Context, id string) error {
 	})
 }
 
+// setExpression は、表情を使うか、やめるかを決める。
+//
+// TriggerHotkey は切り替えるだけなので、画面に出ている状態と逆になりうる。決まった状態にするため、
+// SetExpression を使う。ただし、ホットキーのない表情を使うと、利用者は VTube Studio の画面で
+// 戻せないことがある。この操作盤では、もう一度押せば戻せる。
 func (a *app) setExpression(ctx context.Context, file string, on bool) error {
 	return a.use(ctx, "表情を切り替えられませんでした", func(ctx context.Context, c *vts.Client) error {
 		err := c.SetExpression(ctx, vts.ExpressionChange{File: file, Active: on})
-		if err == nil {
-			notify(a.changed)
-		}
+		notify(a.changed) // 返事がなくても、変わったかもしれない
 		return err
 	})
 }
