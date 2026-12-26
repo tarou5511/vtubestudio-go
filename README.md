@@ -2,7 +2,7 @@
 
 [VTube Studio](https://denchisoft.com/) の公開APIをGoから使うためのライブラリ(非公式)。
 
-**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、モデルの切り替えと移動、表情、ArtMeshの色と選択、アイテムを置く・動かす・モデルに固定する操作、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。VTube Studio 1.35.10で動くことを確かめました。ただし、動くアイテムの再生と停止、アイテムをすべて消す操作は、まだ偽のサーバーでしか試していません。追跡、背景、モデルの設定、画面効果の通知は、登録できることだけを確かめ、届く所までは試していません。予定は [docs/decisions.md](docs/decisions.md) にあります。
+**開発中です。** 今できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、モデルの切り替えと移動、表情、ArtMeshの色と選択、アイテムを置く・動かす・モデルに固定する操作、物理演算の上書き、画面効果、NDIの設定、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。VTube Studio 1.35.10で動くことを確かめました。ただし、動くアイテムの再生と停止、アイテムをすべて消す操作、画面効果のプリセットの読み込みは、まだ偽のサーバーでしか試していません。追跡、背景、モデルの設定、画面効果の通知は、登録できることだけを確かめ、届く所までは試していません。予定は [docs/decisions.md](docs/decisions.md) にあります。
 
 ## 使い方
 
@@ -94,6 +94,10 @@ c, err := vts.Dial(ctx, &vts.Options{Reconnect: true})
 | アイテムを動かす、モデルの部品の間に挟む、見た目を変える | `MoveItems`、`SortItem`、`ControlItem` |
 | アイテムをモデルに固定する、外す | `PinItem`、`UnpinItem` |
 | 追加の許可を求める、調べる | `RequestPermission`、`Permissions` |
+| 物理演算を調べる、しばらく上書きする、上書きし続ける | `Physics`、`OverridePhysics`、`HoldPhysics` |
+| 画面効果とプリセットを調べる | `PostProcessing`、`Effects`、`PostProcessingPresets` |
+| 画面効果を有効か無効にする、変える、プリセットを読み込む | `SetPostProcessing`、`ChangeEffects`、`LoadPostProcessingPreset` |
+| NDIの設定を調べる、変える | `NDI`、`SetNDI` |
 | パラメータの値を1回送る、保つ | `InjectParameters`、`HoldParameters` |
 | パラメータと今の値を調べる | `Parameters`、`Parameter`、`Live2DParameters` |
 | 顔が見つかっているか、動作の情報、フォルダ、光の色を調べる | `FaceFound`、`Statistics`、`Folders`、`SceneLighting` |
@@ -108,6 +112,10 @@ c, err := vts.Dial(ctx, &vts.Options{Reconnect: true})
 ArtMeshに付けた色は、接続が切れると元に戻ります。`Reconnect` を選んでも、付け直しません。
 
 `LoadItem` と `LoadItemImage` で置いたアイテムも、接続が切れると消え、置き直しません。残すには `ItemOptions` の `KeepAfterDisconnect` を真にします。`LoadItemImage` は、先に `RequestPermission` で許可をもらう必要があり、初めは画像ごとに利用者に確かめる画面が出ます。
+
+`ChangeEffects` と `LoadPostProcessingPreset` は、画面効果が無効なら有効にします。無効のままにするには `KeepOff` を真にします。変えた画面効果とNDIの設定は、接続が切れても、閉じても残ります。戻すには、変える前の値を調べておきます。
+
+物理演算の上書きは、`HoldPhysics` をやめるか接続が切れると、長くて2秒で利用者の設定に戻ります。
 
 モデルのLive2Dパラメータ(`ParamAngleX` など)には、直接送れません。最初からあるパラメータか自分で作ったパラメータに送り、VTube Studioの画面でモデルに割り当てます。
 

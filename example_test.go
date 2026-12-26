@@ -543,3 +543,80 @@ func ExampleClient_SelectArtMeshes() {
 	fmt.Println("赤くした数:", n)
 	// Output: 赤くした数: 2
 }
+
+func ExampleClient_HoldPhysics() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetModels(vtstest.Model{ID: "m1", Name: "Akari", Loaded: true, Physics: &vtstest.Physics{
+		Enabled: true, Strength: 50, Groups: []vtstest.PhysicsGroup{{ID: "PhysicsSetting1", Name: "Hair", Strength: 1, Wind: 1}},
+	}})
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	physics, err := c.Physics(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if !physics.Available || !physics.Enabled {
+		fmt.Println("物理演算を使えない")
+		return
+	}
+	// 風を強くし、名前が Hair の組だけを、さらに2倍揺らす。
+	o := vts.PhysicsOverride{Wind: new(80), GroupWind: map[string]float64{}}
+	for _, g := range physics.Groups {
+		if g.Name == "Hair" {
+			o.GroupWind[g.ID] = 2
+		}
+	}
+	hold, err := c.HoldPhysics(ctx, o)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer hold.Stop() // やめると、利用者の設定に戻る
+	fmt.Println("風を吹かせた組:", len(o.GroupWind))
+	// Output: 風を吹かせた組: 1
+}
+
+func ExampleClient_ChangeEffects() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	server.SetEffects(vtstest.Effect{ID: "Bloom", Settings: []vtstest.EffectSetting{
+		{ID: "Bloom_Strength", Type: "Float", Activates: true, Value: "0", Default: "0", Max: 1},
+	}})
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	// 0.5秒かけて、光をにじませる。ほかの設定は変わらない。
+	state, err := c.ChangeEffects(ctx, vts.EffectChange{
+		Values: map[string]string{"Bloom_Strength": "0.8"},
+		Fade:   500 * time.Millisecond,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("有効:", state.Active, "働いている効果:", state.ActiveEffects)
+	// Output: 有効: true 働いている効果: 1
+}
+
+func ExampleClient_SetNDI() {
+	server := vtstest.NewServer()
+	defer server.Close()
+	ctx := context.Background()
+	c := login(ctx, server)
+	defer c.Close()
+
+	// 今の設定を調べ、変えたい所だけを直して渡す。
+	config, err := c.NDI(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	config.Active = true
+	config, err = c.SetNDI(ctx, config)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("NDI:", config.Active)
+	// Output: NDI: true
+}

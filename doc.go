@@ -1,8 +1,8 @@
 // Package vts は、VTube Studio の公開APIをGoから使うための非公式ライブラリ。
 //
 // Dial でつなぎ、Client.Login で認証する。その後、ホットキーの一覧と実行、モデルの
-// 切り替えと移動、表情、ArtMeshの色、アイテムの操作、パラメータの操作、通知の受け取りが
-// できる。開発中のため、公開する名前は変わることがある。
+// 切り替えと移動、表情、ArtMeshの色、アイテムの操作、物理演算の上書き、画面効果、
+// NDIの設定、パラメータの操作、通知の受け取りができる。開発中のため、公開する名前は変わることがある。
 //
 // # ホットキー
 //
@@ -32,6 +32,15 @@
 //
 // 利用者が画面で答える [Client.LoadItemImage]、[Client.RequestPermission]、[Client.SelectArtMeshes] は、
 // 答えるまで戻らない。ctx を中断しても、画面は残る。
+//
+// # 物理演算、画面効果、NDI
+//
+// [Client.OverridePhysics] は、今のモデルの揺れの強さと風を、5秒まで上書きする。続けるには
+// [Client.HoldPhysics] を使う。どちらも、終わると利用者の設定に戻る。
+//
+// [Client.Effects] で画面効果の設定を調べ、[Client.ChangeEffects] で変える。画面効果が無効なら、
+// 有効にする。[Client.SetNDI] は、NDIの設定を変える。変えた画面効果とNDIの設定は、
+// 接続が切れても、閉じても残る。
 //
 // # パラメータ
 //
@@ -69,9 +78,9 @@
 //
 // Hold は、つながったまま応答が5秒ないと、ErrNoResponse で終わる。通信が途切れて相手が
 // 黙って消えたときは、切断と分かるより先にこうなるので、つなぎ直しても再開しない。
-// Hold.Done で終わりを知り、Client.HoldParameters からやり直す。
+// Hold.Done で終わりを知り、Client.HoldParameters か Client.HoldPhysics からやり直す。
 //
-// Client.TintArtMeshes で付けた色は、付け直さない。
+// Client.TintArtMeshes で付けた色は、付け直さない。変えた画面効果とNDIの設定は、切れても残る。
 //
 // # エラー
 //
