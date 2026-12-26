@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestR5_2_R5_5_R5_6_R5_7_R5_8_R5_9_R5_10_R5_11_APIErrorKinds(t *testing.T) {
+func TestR5_2_R5_5_R5_6_R5_7_R5_8_R5_9_R5_10_R5_11_R5_12_APIErrorKinds(t *testing.T) {
 	kinds := map[string]error{
 		"disabled":           ErrAPIDisabled,
 		"not authenticated":  ErrNotAuthenticated,
@@ -34,6 +34,12 @@ func TestR5_2_R5_5_R5_6_R5_7_R5_8_R5_9_R5_10_R5_11_APIErrorKinds(t *testing.T) {
 		"item rejected":      ErrItemRejected,
 		"no such art mesh":   ErrArtMeshNotFound,
 		"not now":            ErrUnavailable,
+		"no physics":         ErrNoPhysics,
+		"physics in use":     ErrPhysicsInUse,
+		"no such group":      ErrPhysicsGroupNotFound,
+		"no such preset":     ErrPresetNotFound,
+		"restricted":         ErrEffectRestricted,
+		"NDI cooldown":       ErrNDICooldown,
 		"permission denied":  ErrPermissionDenied,
 		"selection canceled": ErrSelectionCanceled,
 	}
@@ -61,6 +67,23 @@ func TestR5_2_R5_5_R5_6_R5_7_R5_8_R5_9_R5_10_R5_11_APIErrorKinds(t *testing.T) {
 		{1001, "not now"},
 		{1101, "not now"},
 		{1255, "not now"},
+		{1200, "not now"},
+		{700, "no model loaded"},
+		{701, "no physics"},
+		{702, "physics in use"},
+		{704, "no such group"},
+		{1203, "no such preset"},
+		{1206, "restricted"},
+		{550, "NDI cooldown"},
+		{551, ""},
+		{703, ""},
+		{705, ""},
+		{706, ""},
+		{1150, ""},
+		{1201, ""},
+		{1202, ""},
+		{1204, ""},
+		{1205, ""},
 		{750, ""},
 		{752, ""},
 		{755, ""},

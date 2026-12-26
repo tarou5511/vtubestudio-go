@@ -1,7 +1,6 @@
 package vts
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/coder/websocket"
 )
@@ -183,16 +181,24 @@ func wantRequest(t *testing.T, messageType, response string, data any, call func
 // notSent は、call が何も送らずに失敗することを確かめる。
 func notSent(t *testing.T, call func(*Client) error) {
 	t.Helper()
-	state := `{"active":true,"vTubeStudioVersion":"1","currentSessionAuthenticated":true}`
-	first := exchange(t, "APIStateResponse", state, func(c *Client) {
-		if call(c) == nil {
-			t.Error("失敗しなかった")
+	const state = `{"active":true,"vTubeStudioVersion":"1","currentSessionAuthenticated":true}`
+	first := make(chan any, 1)
+	c := mustDial(t, pipeServer(t, nil, func(c *websocket.Conn) {
+		for m := read(c); m != nil; m = read(c) { // 送ってしまっても、待たずに失敗させる
+			select {
+			case first <- m["messageType"]:
+			default:
+			}
+			reply(c, m.id(), "APIStateResponse", state)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second) // 送ってしまうと、応答は1つしか届かない
-		defer cancel()
-		c.APIState(ctx)
-	})
-	if first["messageType"] != "APIStateRequest" {
-		t.Errorf("送った: %v", first)
+	}))
+	if call(c) == nil {
+		t.Error("失敗しなかった")
+	}
+	if _, err := c.APIState(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if kind := await(t, first); kind != "APIStateRequest" {
+		t.Errorf("送った: %v", kind)
 	}
 }

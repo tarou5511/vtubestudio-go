@@ -29,7 +29,7 @@ var (
 	// ErrHotkeyQueueFull は、実行を待つホットキーが多すぎることを示す(200番)。
 	ErrHotkeyQueueFull = errors.New("vts: hotkey queue is full")
 	// ErrNoModelLoaded は、モデルが読み込まれていないことを示す(201番、250番、300番、652番、
-	// 1000番)。
+	// 700番、1000番)。
 	ErrNoModelLoaded = errors.New("vts: no model is loaded")
 	// ErrHotkeyNotFound は、指定したホットキーが対象にないことを示す(202番)。
 	ErrHotkeyNotFound = errors.New("vts: hotkey not found")
@@ -69,8 +69,22 @@ var (
 	// ErrArtMeshNotFound は、指定したArtMeshが今のモデルにない(1002番、1053番)。
 	ErrArtMeshNotFound = errors.New("vts: ArtMesh not found")
 	// ErrUnavailable は、設定の画面が開いているなどで、今はできない(753番、800番、903番、
-	// 1001番、1101番、1255番)。時間をおけばできることがある。
+	// 1001番、1101番、1200番、1255番)。時間をおけばできることがある。
 	ErrUnavailable = errors.New("vts: not available right now")
+	// ErrNoPhysics は、今のモデルに、使える物理演算がない(701番)。
+	ErrNoPhysics = errors.New("vts: model has no physics")
+	// ErrPhysicsInUse は、ほかのプラグインが物理演算を上書きしている(702番)。その上書きの時間が
+	// 過ぎれば、使えるようになる。
+	ErrPhysicsInUse = errors.New("vts: physics is controlled by another plugin")
+	// ErrPhysicsGroupNotFound は、指定した物理演算の組が、今のモデルにない(704番)。
+	ErrPhysicsGroupNotFound = errors.New("vts: physics group not found")
+	// ErrPresetNotFound は、指定した画面効果のプリセットがない(1203番)。
+	ErrPresetNotFound = errors.New("vts: post-processing preset not found")
+	// ErrEffectRestricted は、制限付きの画面効果を使う指定がないか、利用者が VTube Studio の設定で
+	// 許していない(1206番)。
+	ErrEffectRestricted = errors.New("vts: restricted effects are not allowed")
+	// ErrNDICooldown は、NDIの設定を続けて変える間隔(3秒)が短すぎる(550番)。
+	ErrNDICooldown = errors.New("vts: NDI configuration is on cooldown")
 )
 
 // APIError は、VTube Studio が返したエラー。
@@ -134,9 +148,18 @@ var kinds = map[int]error{
 	1001: ErrUnavailable,      // ArtMeshを選んでもらうとき
 	1101: ErrUnavailable,      // 許可を求めるとき
 	1255: ErrUnavailable,      // アイテムを並べるとき
+
+	550:  ErrNDICooldown,
+	700:  ErrNoModelLoaded, // 物理演算を上書きするとき
+	701:  ErrNoPhysics,
+	702:  ErrPhysicsInUse,
+	704:  ErrPhysicsGroupNotFound,
+	1200: ErrUnavailable, // 画面効果を変えるとき
+	1203: ErrPresetNotFound,
+	1206: ErrEffectRestricted,
 }
 
-// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5〜R5.11)。
+// Is は、番号に対応する ErrAPIDisabled などと一致するかを返す(R5.2、R5.5〜R5.12)。
 func (e *APIError) Is(target error) bool {
 	kind, ok := kinds[e.ID]
 	return ok && target == kind

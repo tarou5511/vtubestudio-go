@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -17,10 +18,13 @@ const holdTimeout = 5 * time.Second
 
 var errHoldStopped = errors.New("vts: hold is stopped")
 
-// Hold は、VTube Studio で保っている値。Client.HoldParameters で始める。
-// 複数のgoroutineから同時に使える。
-type Hold struct {
-	c       *Client
+// Hold は、VTube Studio で保っている値。Client.HoldParameters か Client.HoldPhysics で始める。
+// T は、保つ内容の型。複数のgoroutineから同時に使える。
+type Hold[T any] struct {
+	c           *Client
+	messageType string
+	encode      func(T) (json.RawMessage, error)
+
 	ctx     context.Context // Stop で終わる
 	cancel  context.CancelFunc
 	changed chan struct{} // data が変わった合図
@@ -43,22 +47,28 @@ type Hold struct {
 //
 // 1つの接続で、いくつでも同時に保てる。ただし、同じパラメータを置き換える値を
 // 重ねて保つと、後に送ったほうになるので、値が定まらない。
-func (c *Client) HoldParameters(ctx context.Context, in Injection) (*Hold, error) {
-	data, err := in.encode()
+func (c *Client) HoldParameters(ctx context.Context, in Injection) (*Hold[Injection], error) {
+	return startHolding(ctx, c, injectType, in, Injection.encode)
+}
+
+// startHolding は、in を1回送り、受け付けられたら、送り直す係を始める。
+func startHolding[T any](ctx context.Context, c *Client, messageType string, in T, encode func(T) (json.RawMessage, error)) (*Hold[T], error) {
+	data, err := encode(in)
 	if err != nil {
 		return nil, err
 	}
 	timer := time.NewTimer(holdInterval)
-	if _, err := c.request(ctx, injectType, data); err != nil {
+	if _, err := c.request(ctx, messageType, data); err != nil {
 		timer.Stop()
 		return nil, err
 	}
-	return c.keep(data, timer)
+	return keep(c, messageType, encode, data, timer)
 }
 
 // keep は、data を送り直す係を始める。timer は、最初の送信から数えたもの。
-func (c *Client) keep(data json.RawMessage, timer *time.Timer) (*Hold, error) {
-	h := &Hold{c: c, changed: make(chan struct{}, 1), done: make(chan struct{}), data: data}
+func keep[T any](c *Client, messageType string, encode func(T) (json.RawMessage, error), data json.RawMessage, timer *time.Timer) (*Hold[T], error) {
+	h := &Hold[T]{c: c, messageType: messageType, encode: encode,
+		changed: make(chan struct{}, 1), done: make(chan struct{}), data: data}
 	h.ctx, h.cancel = context.WithCancel(context.Background())
 
 	// Close が待ち始めた後に係を増やさないように、終わっていないことを同じロックの中で
@@ -68,13 +78,17 @@ func (c *Client) keep(data json.RawMessage, timer *time.Timer) (*Hold, error) {
 	if c.err != nil {
 		timer.Stop()
 		h.cancel()
-		return nil, fmt.Errorf("vts: InjectParameterData: %w", c.err)
+		return nil, h.wrap(c.err)
 	}
 	c.wg.Go(func() { h.run(timer) })
 	return h, nil
 }
 
-func (h *Hold) run(timer *time.Timer) {
+func (h *Hold[T]) wrap(err error) error {
+	return fmt.Errorf("vts: %s: %w", strings.TrimSuffix(h.messageType, "Request"), err)
+}
+
+func (h *Hold[T]) run(timer *time.Timer) {
 	defer close(h.done)
 	defer h.cancel()
 	defer timer.Stop()
@@ -87,7 +101,7 @@ func (h *Hold) run(timer *time.Timer) {
 		}
 		// 同時に起きたときは、接続の終わりを Stop より優先する。
 		if err := h.c.cause(); err != nil {
-			h.end(fmt.Errorf("vts: InjectParameterData: %w", err))
+			h.end(h.wrap(err))
 			return
 		}
 		if h.ctx.Err() != nil {
@@ -112,33 +126,33 @@ func (h *Hold) run(timer *time.Timer) {
 }
 
 // send は、今の data を送る。
-func (h *Hold) send() error {
+func (h *Hold[T]) send() error {
 	ctx, cancel := context.WithTimeout(h.ctx, holdTimeout)
 	defer cancel()
-	_, err := h.c.request(ctx, injectType, h.latest())
+	_, err := h.c.request(ctx, h.messageType, h.latest())
 	switch { // 同時に起きても、届いた失敗と接続の終わりは消さない
 	case errors.Is(err, context.Canceled):
 		return errHoldStopped
 	case errors.Is(err, context.DeadlineExceeded):
-		return fmt.Errorf("vts: InjectParameterData: %w", ErrNoResponse)
+		return h.wrap(ErrNoResponse)
 	}
 	return err
 }
 
 // await は、つなぎ直しを待つ。つなぎ直さないなら、終わった原因を返す。
-func (h *Hold) await() error {
+func (h *Hold[T]) await() error {
 	err := h.c.awaitSession(h.ctx)
 	switch {
 	case errors.Is(err, context.Canceled):
 		return errHoldStopped
 	case err != nil:
-		return fmt.Errorf("vts: InjectParameterData: %w", err)
+		return h.wrap(err)
 	}
 	return nil
 }
 
 // latest は、今の data を返し、それまでの合図を消す。
-func (h *Hold) latest() json.RawMessage {
+func (h *Hold[T]) latest() json.RawMessage {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	select {
@@ -148,7 +162,7 @@ func (h *Hold) latest() json.RawMessage {
 	return h.data
 }
 
-func (h *Hold) end(err error) {
+func (h *Hold[T]) end(err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.err = err
@@ -157,10 +171,10 @@ func (h *Hold) end(err error) {
 // Set は、保つ内容を丸ごと入れ替え、すぐに送らせる。送り終わるのを待たずに戻るので、
 // 毎フレーム呼んでもよい。応答より速く何度も変えると、最後の内容だけが送られる。
 //
-// NaNか無限大があれば失敗し、前の内容を保ち続ける。終わった後は失敗を返す。
+// NaNや無限大など、送れない内容なら失敗し、前の内容を保ち続ける。終わった後は失敗を返す。
 // 送った結果の失敗は、Done と Err で分かる。
-func (h *Hold) Set(in Injection) error {
-	data, err := in.encode()
+func (h *Hold[T]) Set(in T) error {
+	data, err := h.encode(in)
 	if err != nil {
 		return err
 	}
@@ -177,19 +191,19 @@ func (h *Hold) Set(in Injection) error {
 	return nil
 }
 
-// Stop は、保つことをやめる。約1秒で、VTube Studio が元の値に戻す。
+// Stop は、保つことをやめる。VTube Studio が、パラメータは約1秒、物理演算は長くて2秒で元に戻す。
 // 何度呼んでもよい。直前に送り始めていた1件は、届くことがある。
-func (h *Hold) Stop() {
+func (h *Hold[T]) Stop() {
 	h.cancel()
 	<-h.done
 }
 
 // Done は、保つことが終わったときに閉じるチャネルを返す。
-func (h *Hold) Done() <-chan struct{} { return h.done }
+func (h *Hold[T]) Done() <-chan struct{} { return h.done }
 
 // Err は、保つことが終わった原因を返す。続いている間と、Stop で終わったときは nil。
 // 接続が終わったときは ErrDisconnected か ErrClosed、応答が5秒ないときは ErrNoResponse を含む。
-func (h *Hold) Err() error {
+func (h *Hold[T]) Err() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.err == errHoldStopped {

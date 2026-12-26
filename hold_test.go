@@ -64,7 +64,7 @@ func startHold(t *testing.T, answer func(n int, c *websocket.Conn, id string)) (
 
 func accepted(c *websocket.Conn, id string) { reply(c, id, "InjectParameterDataResponse", `{}`) }
 
-func mustHold(t *testing.T, c *Client, in Injection) *Hold {
+func mustHold(t *testing.T, c *Client, in Injection) *Hold[Injection] {
 	t.Helper()
 	h, err := c.HoldParameters(t.Context(), in)
 	if err != nil {
@@ -80,7 +80,7 @@ func wantSent(t *testing.T, s *holdServer, want ...sending) {
 	}
 }
 
-func ended(h *Hold) bool {
+func ended[T any](h *Hold[T]) bool {
 	select {
 	case <-h.Done():
 		return true
@@ -393,7 +393,7 @@ func TestR13_8_Q3_ClosedWhileStarting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, s := startHold(t, nil)
 		c.Close()
-		if h, err := c.keep([]byte(`{}`), time.NewTimer(holdInterval)); h != nil || !errors.Is(err, ErrClosed) {
+		if h, err := keep(c, injectType, Injection.encode, []byte(`{}`), time.NewTimer(holdInterval)); h != nil || !errors.Is(err, ErrClosed) {
 			t.Errorf("got %v, %v", h, err)
 		}
 		time.Sleep(time.Minute)
@@ -424,7 +424,7 @@ func TestQ3_CloseWaitsForHold(t *testing.T) {
 // Stop は、保つ係が終わるまで戻らない。
 func TestR13_6_StopWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := &Hold{cancel: func() {}, done: make(chan struct{})}
+		h := &Hold[Injection]{cancel: func() {}, done: make(chan struct{})}
 		time.AfterFunc(time.Minute, func() { close(h.done) })
 		start := time.Now()
 		h.Stop()
@@ -436,7 +436,7 @@ func TestR13_6_StopWaits(t *testing.T) {
 
 // 時間が来たのと同時に Set されても、同じ値を続けて2回送らない。
 func TestR13_5_OneSignalOneSend(t *testing.T) {
-	h := &Hold{changed: make(chan struct{}, 1)}
+	h := &Hold[Injection]{changed: make(chan struct{}, 1), encode: Injection.encode}
 	h.Set(values(1))
 	h.Set(values(2))
 	h.latest()
