@@ -328,3 +328,43 @@ func TestQ2_ConcurrentSettings(t *testing.T) {
 		t.Errorf("記録 = %d件", got)
 	}
 }
+
+func TestR7_36_ChangeWhileOff(t *testing.T) {
+	_, c := studio(t)
+	const off = `"postProcessingOn":false,"postProcessingFadeTime":0,"usingRestrictedEffects":true,`
+	for sent, want := range map[string]float64{"5": 5, "9": 9, "10": 9, "1": 1, "0": 1} {
+		ask(t, c, setEffectsType, off+`"setPostProcessingValues":true,"postProcessingValues":[{"configID":"ModelGlitch_Count","configValue":"`+sent+`"}]`)
+		a := ask(t, c, effectsType, fillEffects+`,"effectIDFilter":["ModelGlitch"]`)
+		if got := a.Data["postProcessingEffects"].([]any)[0].(object)["configEntries"].([]any)[1].(object)["intValue"]; got != want {
+			t.Errorf("%s を送った後の値 = %v", sent, got)
+		}
+	}
+	wantData(t, ask(t, c, setEffectsType, off+`"setPostProcessingPreset":true,"presetToSet":"p1"`), "PostProcessingUpdateResponse",
+		fmt.Sprintf(effectsResponse, false, false, "", 0))
+}
+
+func TestR7_36_R7_38_OverrideDetails(t *testing.T) {
+	_, c := studio(t)
+	before := ask(t, c, physicsType, "").Data
+	const all = `[{"id":"","value":80,"setBaseValue":true,"overrideSeconds":5},{"id":"PhysicsSetting1","value":0.7,"overrideSeconds":5}]`
+	if a := ask(t, c, setPhysicsType, `"strengthOverrides":`+all+`,"windOverrides":`+all); a.MessageType == "APIError" {
+		t.Error(a)
+	}
+	if after := ask(t, c, physicsType, "").Data; !reflect.DeepEqual(after, before) {
+		t.Errorf("上書きが反映された\n前 %v\n後 %v", before, after)
+	}
+	wantError(t, ask(t, c, setPhysicsType, `"windOverrides":[{"id":"","setBaseValue":true,"overrideSeconds":5}]`), 705)
+}
+
+func TestR7_38_Ranges(t *testing.T) {
+	s, c := studio(t)
+	if a := ask(t, c, ndiType, `"setNewConfig":true,"customWidthNDI":1024,"customHeightNDI":520`); a.MessageType == "APIError" { // 8の倍数で、16の倍数ではない
+		t.Error(a)
+	}
+	s.SetEffects(Effect{ID: "E", Settings: []EffectSetting{{ID: "F", Type: "Float", Min: -10}}})
+	ask(t, c, setEffectsType, setValues+`[{"configID":"F","configValue":"5"}]`)
+	a := ask(t, c, effectsType, fillEffects)
+	if got := a.Data["postProcessingEffects"].([]any)[0].(object)["configEntries"].([]any)[0].(object)["floatValue"]; got != 0.0 {
+		t.Errorf("上限の0に収めた値 = %v", got)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -393,7 +394,8 @@ func TestR13_8_Q3_ClosedWhileStarting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, s := startHold(t, nil)
 		c.Close()
-		if h, err := keep(c, injectType, Injection.encode, []byte(`{}`), time.NewTimer(holdInterval)); h != nil || !errors.Is(err, ErrClosed) {
+		if h, err := keep(c, injectType, Injection.encode, []byte(`{}`), time.NewTimer(holdInterval)); h != nil || !errors.Is(err, ErrClosed) ||
+			!strings.Contains(err.Error(), "InjectParameterData") {
 			t.Errorf("got %v, %v", h, err)
 		}
 		time.Sleep(time.Minute)
@@ -555,7 +557,11 @@ func TestR13_11_NoResponse(t *testing.T) {
 		}
 		time.Sleep(300 * ms)
 		h.Set(values(2)) // 5.75秒の時点
-		<-h.Done()
+		select {
+		case <-h.Done():
+		case <-time.After(5050 * ms):
+			t.Fatal("5秒応答がないのに終わらない")
+		}
 		if d := time.Since(s.start); d != 10750*ms || !errors.Is(h.Err(), ErrNoResponse) {
 			t.Errorf("%v 後に %v", d, h.Err())
 		}

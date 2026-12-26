@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -249,5 +250,58 @@ func replyWith(kind, data string) func(int, *websocket.Conn, message) bool {
 		}
 		reply(c, m.id(), kind+"Response", data)
 		return true
+	}
+}
+
+// VTube Studio が断ったら、送り直さずに失敗を返す。
+func TestR32_1_R32_4_R33_1_R33_2_R33_3_R33_5_R33_6_R33_7_Refused(t *testing.T) {
+	var sent atomic.Int32
+	c := mustDial(t, pipeServer(t, nil, func(c *websocket.Conn) {
+		for m := read(c); m != nil; m = read(c) {
+			sent.Add(1)
+			reply(c, m.id(), "APIError", `{"errorID":702,"message":"m"}`)
+		}
+	}))
+	ctx := t.Context()
+	for name, call := range map[string]func() error{
+		"Physics":                  func() error { _, err := c.Physics(ctx); return err },
+		"OverridePhysics":          func() error { return c.OverridePhysics(ctx, PhysicsOverride{Wind: new(1)}, time.Second) },
+		"PostProcessing":           func() error { _, err := c.PostProcessing(ctx); return err },
+		"PostProcessingPresets":    func() error { _, err := c.PostProcessingPresets(ctx); return err },
+		"Effects":                  func() error { _, err := c.Effects(ctx); return err },
+		"SetPostProcessing":        func() error { _, err := c.SetPostProcessing(ctx, true); return err },
+		"LoadPostProcessingPreset": func() error { _, err := c.LoadPostProcessingPreset(ctx, "p", PresetOptions{}); return err },
+		"ChangeEffects":            func() error { _, err := c.ChangeEffects(ctx, EffectChange{ResetOthers: true}); return err },
+	} {
+		sent.Store(0)
+		if err := call(); !errors.Is(err, ErrPhysicsInUse) || sent.Load() != 1 {
+			t.Errorf("%s: %v、送った数 = %d", name, err, sent.Load())
+		}
+	}
+}
+
+func TestR33_3_EffectOrder(t *testing.T) {
+	const list = `{"postProcessingEffects":[{"enumID":"B","effectIsActive":true,"configEntries":[]},{"enumID":"A","effectIsActive":false,"configEntries":[]}]}`
+	got, err := respond(t, "PostProcessingListResponse", list).Effects(t.Context())
+	if err != nil || len(got) != 2 || got[0].ID != "B" || got[1].ID != "A" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+func TestR33_4_KindCase(t *testing.T) {
+	for kind, values := range map[string]string{
+		"Float": `"floatValue":0.5,"floatMax":1`, "Int": `"intValue":2,"intMax":3`, "Bool": `"boolValue":true`,
+		"String": `"stringValue":"s"`, "Color": `"colorValue":"77CCAAFF"`, "SceneItem": `"sceneItemValue":"a.png"`,
+	} {
+		for _, k := range []string{kind, strings.ToLower(kind), strings.ToUpper(kind)} {
+			got, err := respond(t, "PostProcessingListResponse", effectList(configJSON("a", k, "true", values))).Effects(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, value, _ := strings.Cut(strings.Split(values, ",")[0], ":")
+			if s := got[0].Settings[0]; s.Type != kind || s.Value != strings.Trim(value, `"`) {
+				t.Errorf("%s: %+v", k, s)
+			}
+		}
 	}
 }

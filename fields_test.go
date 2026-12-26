@@ -36,7 +36,8 @@ func paths(v any) (list [][]string) {
 	return list
 }
 
-func remove(v any, path []string) {
+// holder は、path の項目を持つオブジェクトを返す。
+func holder(v any, path []string) object {
 	for ; len(path) > 1; path = path[1:] {
 		if list, ok := v.([]any); ok {
 			i, _ := strconv.Atoi(path[0])
@@ -45,12 +46,12 @@ func remove(v any, path []string) {
 			v = v.(object)[path[0]]
 		}
 	}
-	delete(v.(object), path[0])
+	return v.(object)
 }
 
 // eachField は、example の項目を1つずつ抜いて call に渡す。required にある場所
 // (parameters.name のように書く)の項目を抜くと ErrUnexpectedResponse になり、
-// ほかでは成功することを確かめる。
+// ほかでは成功することを確かめる。required の項目は、型を変えても同じ失敗になることも確かめる。
 func eachField(t *testing.T, example string, required []string, call func(data string) error) {
 	t.Helper()
 	parse := func() (v any) {
@@ -62,7 +63,8 @@ func eachField(t *testing.T, example string, required []string, call func(data s
 	seen := map[string]bool{}
 	for _, p := range paths(parse()) {
 		v := parse()
-		remove(v, p)
+		key := p[len(p)-1]
+		delete(holder(v, p), key)
 		b, _ := json.Marshal(v)
 		keys := slices.DeleteFunc(slices.Clone(p), func(k string) bool { _, err := strconv.Atoi(k); return err == nil })
 		name := strings.Join(keys, ".")
@@ -70,6 +72,19 @@ func eachField(t *testing.T, example string, required []string, call func(data s
 		err := call(string(b))
 		if want := slices.Contains(required, name); errors.Is(err, ErrUnexpectedResponse) != want || !want && err != nil {
 			t.Errorf("%s がない: err = %v", name, err)
+		}
+		if !slices.Contains(required, name) {
+			continue
+		}
+		v = parse()
+		if o := holder(v, p); reflect.TypeOf(o[key]) == reflect.TypeFor[string]() {
+			o[key] = 5
+		} else {
+			o[key] = "x"
+		}
+		b, _ = json.Marshal(v)
+		if err := call(string(b)); !errors.Is(err, ErrUnexpectedResponse) {
+			t.Errorf("%s の型が違う: err = %v", name, err)
 		}
 	}
 	for _, name := range required {

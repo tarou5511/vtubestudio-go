@@ -34,7 +34,10 @@ func exchange(t *testing.T, messageType, data string, fn func(*Client)) message 
 		m := read(c)
 		sent <- m
 		reply(c, m.id(), messageType, data)
-		drain(c)
+		for m := read(c); m != nil; m = read(c) { // 待たせずに失敗させる
+			t.Errorf("2つ目の要求を送った: %v", m["messageType"])
+			reply(c, m.id(), messageType, data)
+		}
 	}))
 	fn(c)
 	return await(t, sent)
