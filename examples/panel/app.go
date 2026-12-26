@@ -86,7 +86,7 @@ type app struct {
 }
 
 func newApp(url string, tokens tokenStore) *app {
-	return &app{url: url, tokens: tokens, limit: 5 * time.Second, retry: 5 * time.Second, settle: 500 * time.Millisecond,
+	return &app{url: url, tokens: tokens, limit: 5 * time.Second, retry: 5 * time.Second, settle: 100 * time.Millisecond,
 		state: state{Phase: phaseOffline, Wind: wind{Strength: 50}}, viewers: map[chan struct{}]bool{}, ask: make(chan struct{}, 1)}
 }
 
@@ -212,7 +212,7 @@ func (a *app) session(ctx context.Context, c *vts.Client, acc *account) error {
 				s.Log = slices.Insert(s.Log, 0, entry)
 				s.Log = s.Log[:min(len(s.Log), maxLog)]
 			})
-			settled = time.After(a.settle) // 通知の直後は、まだ前の表情のことがある
+			settled = time.After(a.settle) // 続けて届いたら、最後の1回で取り直す
 		case <-settled:
 			settled = nil
 			a.refreshExpressions(ctx, c)

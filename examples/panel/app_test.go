@@ -592,7 +592,7 @@ func TestR37_2_Log(t *testing.T) {
 	m.Expressions[0].Active = true
 	s.SetModels(m)
 	wait(t, a, "表情", func(s state) bool { return s.Expressions[0].Active })
-	if d := newApp("", tokenStore{}).settle; d != 500*ms {
+	if d := newApp("", tokenStore{}).settle; d != 100*ms {
 		t.Errorf("取り直すまで = %v", d)
 	}
 }
