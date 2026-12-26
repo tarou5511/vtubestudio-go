@@ -20,6 +20,9 @@
 // ItemRequests で調べる。追加の許可と、ArtMeshの選択の答えは、AnswerPermission、
 // AnswerSelection、CancelSelection で決める。
 //
+// モデルの物理演算は Model で、画面効果とNDIの設定は SetEffects、SetPresets、SetNDI で決め、
+// 受け付けた、それらを変える要求は SettingRequests で調べる。
+//
 // 動作の情報、フォルダ、光の色、顔には、決まった値を返す。変えるときと、このサーバーが
 // 知らない要求に答えるときは、Respond を使う。
 //
@@ -45,7 +48,12 @@
 //   - Live2D以外のアイテムで、後ろ側にArtMeshを指定したときの、挟む先があったか。本物が返す値は
 //     未確認で、このサーバーは、そのArtMeshがモデルにあれば、あったと答える
 //   - モデルを変えたときに、固定したアイテムが外れること
-//   - ほかのプラグインとの取り合い。必要なら Fail で352番、402番、454番を返させる
+//   - 物理演算の上書きの時間と、上書き中かどうか。物理演算の設定は、上書きしても変わらない
+//   - 画面効果のプリセットの中身。読み込んでも、設定の値は変わらず、名前だけが変わる
+//   - 画面効果の、変わるのにかかる時間と、色とアイテムのファイル名の検査
+//   - 制限付きの画面効果を、利用者が許していないこと。必要なら Fail で1206番を返させる
+//   - NDIの設定を変える3秒の間隔と、許可。必要なら Fail で550番か9番を返させる
+//   - ほかのプラグインとの取り合い。必要なら Fail で352番、402番、454番、702番を返させる
 package vtstest
 
 import (
@@ -83,11 +91,18 @@ type Server struct {
 
 	itemFiles    []ItemFile      // PCにあるもの
 	imageFiles   []ItemFile      // 画像のデータから作ったもの。一覧には出さない
-	itemRequests []ItemRequest   // 成功した、アイテムを変える要求
+	itemRequests []Request       // 成功した、アイテムを変える要求
 	granted      map[string]bool // 与えた追加の許可。プラグインと許可の名前を \x00 でつなぐ
 	denying      bool            // 追加の許可を断るか
 	selection    []string        // ArtMeshの選択で選ぶもの。空なら、先頭から選ぶ
 	canceling    bool            // ArtMeshの選択を取り消すか
+
+	effects         []Effect
+	effectsOn       bool
+	presets         []string
+	preset          string // 使っている画面効果のプリセット。なければ空
+	ndi             NDI
+	settingRequests []Request // 成功した、物理演算、画面効果、NDIを変える要求
 
 	parameters []Parameter // 最初からあるもの
 	customs    []custom
@@ -111,6 +126,7 @@ func NewServer() *Server {
 		rules:      map[string]rule{},
 		subscribed: map[*websocket.Conn][]string{},
 		granted:    map[string]bool{},
+		ndi:        NDI{Width: 1024, Height: 576},
 	}
 	s.http = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = "ws" + strings.TrimPrefix(s.http.URL, "http")

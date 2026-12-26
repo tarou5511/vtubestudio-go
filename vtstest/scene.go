@@ -22,6 +22,7 @@ type Model struct {
 	ArtMeshes     []ArtMesh
 	ArtMeshGroups []ArtMeshGroup
 	Parameters    []Parameter // Live2Dパラメータ
+	Physics       *Physics    // nil なら、使える物理演算がない
 }
 
 // Item は、画面に置かれたアイテム。ホットキーを使えるのは、Type が Live2D のものだけ。
@@ -163,6 +164,12 @@ func (s *Server) answerScene(c *websocket.Conn, plugin, messageType string, data
 		return s.live2DParameters()
 	case "FaceFoundRequest", "StatisticsRequest", "VTSFolderInfoRequest", "SceneColorOverlayInfoRequest":
 		return fixed(messageType), 0, ""
+	case "GetCurrentModelPhysicsRequest":
+		return s.physics()
+	case "PostProcessingListRequest":
+		return s.listEffects(data)
+	case "SetCurrentModelPhysicsRequest", "PostProcessingUpdateRequest", "NDIConfigRequest":
+		return s.changeSettings(messageType, data)
 	case "":
 		return nil, 6, "messageType is missing."
 	}

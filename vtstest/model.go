@@ -90,6 +90,11 @@ func (m Model) clone() Model {
 	for i, g := range m.ArtMeshGroups {
 		m.ArtMeshGroups[i].ArtMeshes = slices.Clone(g.ArtMeshes)
 	}
+	if m.Physics != nil {
+		p := *m.Physics
+		p.Groups = slices.Clone(p.Groups)
+		m.Physics = &p
+	}
 	return m
 }
 
@@ -114,7 +119,7 @@ func (s *Server) currentModel() (object, int, string) {
 	return object{"modelLoaded": m.Loaded, "modelName": m.Name, "modelID": m.ID,
 		"vtsModelName": "", "vtsModelIconName": "", "live2DModelName": "", "modelLoadTime": 0, "timeSinceModelLoaded": 0,
 		"numberOfLive2DParameters": len(m.Parameters), "numberOfLive2DArtmeshes": len(m.ArtMeshes),
-		"hasPhysicsFile": false, "numberOfTextures": 0, "textureResolution": 0,
+		"hasPhysicsFile": m.Physics != nil, "numberOfTextures": 0, "textureResolution": 0,
 		"modelPosition": object{"positionX": m.Position.X, "positionY": m.Position.Y,
 			"rotation": m.Position.Rotation, "size": m.Position.Size}}, 0, ""
 }

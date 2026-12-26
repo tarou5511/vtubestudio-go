@@ -269,22 +269,22 @@ func TestR7_28_Respond(t *testing.T) {
 		t.Fatal("認証できない")
 	}
 	data := map[string]any{"a": []int{1}}
-	s.Respond("NDIConfigRequest", data) // 知らない種類でもよい
+	s.Respond("ArtMeshAtPositionRequest", data) // 知らない種類でもよい
 	data["a"] = "変えても影響しない"
-	wantData(t, ask(t, c, "NDIConfigRequest", ""), "NDIConfigResponse", `{"a":[1]}`)
+	wantData(t, ask(t, c, "ArtMeshAtPositionRequest", ""), "ArtMeshAtPositionResponse", `{"a":[1]}`)
 	// 最後に指定したものが効く。
-	s.Fail("NDIConfigRequest", 9)
-	wantError(t, ask(t, c, "NDIConfigRequest", ""), 9)
-	s.Respond("NDIConfigRequest", struct{}{})
-	wantData(t, ask(t, c, "NDIConfigRequest", ""), "NDIConfigResponse", `{}`)
-	s.Reset("NDIConfigRequest")
-	wantError(t, ask(t, c, "NDIConfigRequest", ""), 7)
+	s.Fail("ArtMeshAtPositionRequest", 9)
+	wantError(t, ask(t, c, "ArtMeshAtPositionRequest", ""), 9)
+	s.Respond("ArtMeshAtPositionRequest", struct{}{})
+	wantData(t, ask(t, c, "ArtMeshAtPositionRequest", ""), "ArtMeshAtPositionResponse", `{}`)
+	s.Reset("ArtMeshAtPositionRequest")
+	wantError(t, ask(t, c, "ArtMeshAtPositionRequest", ""), 7)
 	defer func() {
 		if recover() == nil {
 			t.Error("JSONに変えられない値で panic しない")
 		}
 	}()
-	s.Respond("NDIConfigRequest", func() {})
+	s.Respond("ArtMeshAtPositionRequest", func() {})
 }
 
 func TestR7_23_SetCopies(t *testing.T) {

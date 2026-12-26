@@ -22,8 +22,8 @@ type ItemFile struct {
 	FrameCount int // 置いたときのコマの数。GIFとAnimationFolderで使う
 }
 
-// ItemRequest は、受け付けた、アイテムを変える要求。
-type ItemRequest struct {
+// Request は、受け付けた要求。
+type Request struct {
 	MessageType string          // ItemLoadRequest など
 	Data        json.RawMessage // 届いたままの data
 }
@@ -55,10 +55,14 @@ func (s *Server) SetItemFiles(files ...ItemFile) {
 // ItemRequests は、これまでに受け付けた、アイテムを置く、消す、動かす、見た目を変える、
 // 固定する、挟む要求を、受け取った順にすべて返す。失敗した要求と、Respond で答えた要求は
 // 含まない。一部のアイテムだけを動かせなかった移動は含む。
-func (s *Server) ItemRequests() []ItemRequest {
+func (s *Server) ItemRequests() []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list := slices.Clone(s.itemRequests)
+	return cloneRequests(s.itemRequests)
+}
+
+func cloneRequests(list []Request) []Request {
+	list = slices.Clone(list)
 	for i := range list {
 		list[i].Data = bytes.Clone(list[i].Data)
 	}
@@ -175,7 +179,7 @@ func (s *Server) changeItems(c *websocket.Conn, plugin, messageType string, data
 		o, errorID, message = s.sortItem(data)
 	}
 	if errorID == 0 {
-		s.itemRequests = append(s.itemRequests, ItemRequest{messageType, data})
+		s.itemRequests = append(s.itemRequests, Request{messageType, data})
 	}
 	return o, errorID, message
 }
