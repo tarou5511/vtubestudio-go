@@ -2,6 +2,7 @@ package vts
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -39,6 +40,20 @@ func TestR34_1_R34_2_R34_3_NDI(t *testing.T) {
 	}
 	eachBool(t, ndiConfig, map[string]string{"setNewConfig": "", "ndiActive": "Active", "useNDI5": "NDI5", "useCustomResolution": "CustomResolution"}, want,
 		func(data string) (any, error) { return respond(t, "NDIConfigResponse", data).NDI(t.Context()) })
+}
+
+// 幅と高さを変えないと、実機は -1 を返す。そのまま次の変更に渡せるように、0にする。
+func TestR34_2_UnchangedResolution(t *testing.T) {
+	unchanged := strings.NewReplacer("1024", "-1", "512", "-1").Replace(ndiConfig)
+	wantRequest(t, "NDIConfigRequest", unchanged, object{"setNewConfig": true, "ndiActive": true, "useNDI5": true, "useCustomResolution": true,
+		"customWidthNDI": -1.0, "customHeightNDI": -1.0}, func(c *Client) error {
+		want := NDIConfig{Active: true, NDI5: true, CustomResolution: true}
+		got, err := c.SetNDI(t.Context(), want)
+		if got != want {
+			t.Errorf("got %+v", got)
+		}
+		return err
+	})
 }
 
 func TestR34_4_MissingFields(t *testing.T) {

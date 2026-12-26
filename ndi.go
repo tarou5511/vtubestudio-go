@@ -13,6 +13,7 @@ type NDIConfig struct {
 	CustomResolution bool // 真なら Width と Height、偽なら VTube Studio の画面と同じ解像度で送る
 
 	// 解像度は、どちらも256〜8192で、幅は16、高さは8の倍数。SetNDI でどちらも0なら、変えない。
+	// そのときは、SetNDI の結果でも0になる。今の値は Client.NDI で分かる。
 	Width, Height int
 }
 
@@ -68,5 +69,5 @@ func (c *Client) ndi(ctx context.Context, request any) (NDIConfig, error) {
 		data.Width == nil || data.Height == nil {
 		return NDIConfig{}, invalidFields("NDIConfig")
 	}
-	return NDIConfig{*data.Active, *data.NDI5, *data.CustomResolution, *data.Width, *data.Height}, nil
+	return NDIConfig{*data.Active, *data.NDI5, *data.CustomResolution, max(*data.Width, 0), max(*data.Height, 0)}, nil
 }

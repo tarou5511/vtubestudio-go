@@ -1,8 +1,8 @@
 # 設計: VTube Studio クライアント
 
-- 版: 0.16
+- 版: 0.17
 - 状態: 合意済み(2026-12-26)
-- 対応する要件: 0.10
+- 対応する要件: 0.11
 
 ## 使う側のコード
 
@@ -623,6 +623,7 @@ IPv4とIPv6の両方を試す動き(R1.7)は、標準の `net.Dialer` が持つ�
 - **効果の値(R33.4):** 種類ごとの `〜Value` と `〜Default` を文字にする。小数は、指数を使わない、いちばん短い形。真偽値は `true` と `false`。種類に合う値の項目が応答になければ `ErrUnexpectedResponse`
 - **必要な項目(R32.3, R33.13, R34.4):** `Physics` は `modelLoaded` と、読み込まれていれば `modelHasPhysics`、`physicsSwitchedOn`、`baseStrength`、`baseWind`、`physicsGroups`、組の `groupID`。`PostProcessing` は `postProcessingActive` と `canSendPostProcessingUpdateRequestRightNow`。`PostProcessingPresets` は `postProcessingPresets`。`Effects` は `postProcessingEffects`、効果の `enumID` と `effectIsActive`、`configEntries`、設定の `enumID` と `type`。変える3つは `postProcessingActive`。`NDI` と `SetNDI` は、`setNewConfig` を除く5つ
 - **応答の大きさ:** 効果の一覧は、設定258個で200KBほど。受信の上限(10MiB)に収まる
+- **NDIの解像度(R34.2):** 幅と高さが負で届いたら、0に直して返す。実機は、-1 で変更を求めると、応答でも -1 を返す(T65)
 - **NDI(R34.5):** 550番も9番も、そのまま返す。公式の説明では、公開ベータ版で許可が必要になったので、必要なら `RequestPermission(ctx, PermissionControlNDI)` を先に呼ぶよう、説明に書く
 
 ## 名前を指定した要求と通知(R24)

@@ -32,7 +32,7 @@ type Physics struct {
 	Enabled      bool   // 利用者が有効にしているか。APIからは変えられない
 	Legacy       bool   // 旧方式(Legacy Physics)か
 	FPS          int    // 1秒あたりの計算の回数。0なら、アプリの描画と同じ
-	Strength     int    // 全体の揺れの強さ。0〜100で、50が標準
+	Strength     int    // 全体の揺れの強さ。0〜100で、50が標準。Enabled が偽の間は、設定に関係なく0になる
 	Wind         int    // 全体の風。0〜100
 	OverriddenBy string // 上書きしているプラグインの名前。なければ空
 	Groups       []PhysicsGroup
@@ -110,6 +110,9 @@ func (c *Client) Physics(ctx context.Context) (Physics, error) {
 
 // OverridePhysics は、今のモデルの物理演算を、d の間だけ上書きする。過ぎると、VTube Studio が
 // 利用者の設定に戻す。途中でやめる方法はない。d は0.5〜5秒で、もっと続けるには HoldPhysics を使う。
+//
+// 利用者が物理演算を無効にしていても、エラーにはならないが、有効にはできない。Physics の
+// Enabled で分かる。
 //
 // 上書きできるプラグインは、同時に1つだけ。ほかのプラグインが上書きしていれば ErrPhysicsInUse、
 // 組が今のモデルになければ ErrPhysicsGroupNotFound を含むエラーを返す。
