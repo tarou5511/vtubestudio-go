@@ -64,7 +64,8 @@ type AnimationFilter struct {
 	IgnoreIdle  bool // 待機中のアニメーションを除く
 }
 
-// PostProcessingEvent は、画面効果の有効と無効か、プリセットが変わったときの通知。
+// PostProcessingEvent は、画面効果の有効と無効か、プリセットが変わったときの通知。続けて変わると、
+// 途中の状態は届かないことがある。
 type PostProcessingEvent struct {
 	Active bool
 	Preset string // 使っているプリセットの名前。なければ空

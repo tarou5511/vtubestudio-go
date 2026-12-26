@@ -43,7 +43,8 @@ type EffectSetting struct {
 	Activates   bool   // 効果を働かせる設定か。どれかが0より大きいと、効果が働く
 
 	// 値は、そのまま EffectChange.Values に使える文字。Color は 77CCAAFF の形、SceneItem は
-	// アイテムのファイル名。知らない種類では、どちらも空。
+	// アイテムのファイル名。知らない種類では、どちらも空。Float は精度が低く、0.8を送っても
+	// 0.800000011920929 と返ることがあるので、比べるなら数に直して差を見る。
 	Value   string
 	Default string
 

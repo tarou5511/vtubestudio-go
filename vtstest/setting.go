@@ -319,13 +319,13 @@ func (s *Server) updateEffects(data json.RawMessage) (object, int, string) {
 				}
 			}
 		}
-		s.preset = "" // 本物の動きは未確認
+		s.preset = "" // 実機の動き
 	}
 	if d.SetPreset {
 		s.preset = d.Preset
 	}
 	if s.effectsOn = d.On; !d.On {
-		s.preset = "" // 公式では、プリセットの指定と無効を同時に送ると、使っていることにならない。ほかの場合は未確認
+		s.preset = "" // 実機の動き。有効に戻しても、名前は戻らない
 	}
 	return s.effectState(), 0, ""
 }

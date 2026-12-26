@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1157,7 +1158,8 @@ func TestR17_13_R32_1_R32_4_R32_7_R32_8_R33_1_R33_2_R33_3_R33_5_R33_6_R33_7_R34_
 	time.Sleep(2 * time.Second) // 目で確かめられるようにする
 	now, err = c.Effects(ctx)
 	ok(err)
-	if d, _ := e2eDiff(now, effects); len(d) != 1 || d["Bloom_Strength"] != "0.8" {
+	d, _ := e2eDiff(now, effects)
+	if v, err := strconv.ParseFloat(d["Bloom_Strength"], 64); len(d) != 1 || err != nil || math.Abs(v-0.8) > 1e-6 { // 実機は0.800000011920929と答える
 		t.Errorf("変わった設定 = %v", d)
 	}
 	if s, err := c.PostProcessing(ctx); err != nil || !s.Active || s.ActiveEffects == 0 {
@@ -1178,6 +1180,15 @@ func TestR17_13_R32_1_R32_4_R32_7_R32_8_R33_1_R33_2_R33_3_R33_5_R33_6_R33_7_R34_
 	// 公式文書にない動きなので、記録だけする。
 	state, err = c.ChangeEffects(ctx, vts.EffectChange{Values: map[string]string{"Bloom_Strength": "0.5"}})
 	t.Logf("プリセットの後に値を変えた結果: %+v, %v", state, err)
+	_, err = c.LoadPostProcessingPreset(ctx, presets[0], vts.PresetOptions{})
+	ok(err)
+	state, err = c.SetPostProcessing(ctx, false)
+	ok(err)
+	t.Logf("プリセットの後に無効にした結果: %+v", state)
+	wait(false, "")
+	state, err = c.SetPostProcessing(ctx, true)
+	ok(err)
+	t.Logf("有効に戻した結果: %+v", state)
 	_, err = c.SetPostProcessing(ctx, false)
 	ok(err)
 	wait(false, "")
