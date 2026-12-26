@@ -1,0 +1,146 @@
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"image/color"
+
+	vts "github.com/tarou5511/vtubestudio-go"
+)
+
+// ここにある操作は、画面から頼まれたときに1回だけ行う。失敗しても、やり直さない(R36.8)。
+
+var errNotReady = errors.New("VTube Studioにつながっていません")
+
+// use は、操作できる間なら、期限を付けて f を呼ぶ。what は、失敗の文に入れる。
+func (a *app) use(ctx context.Context, what string, f func(context.Context, *vts.Client) error) error {
+	a.mu.Lock()
+	c, phase := a.client, a.state.Phase
+	a.mu.Unlock()
+	err := errNotReady
+	if c != nil && phase == phaseReady {
+		err = a.within(ctx, func(ctx context.Context) error { return f(ctx, c) })
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %s", what, describe(err))
+	}
+	return nil
+}
+
+func (a *app) askPermission() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.state.Phase != phaseRefused {
+		return errors.New("今は、許可を求められません")
+	}
+	select {
+	case a.ask <- struct{}{}:
+	default: // 続けて押された
+	}
+	return nil
+}
+
+func (a *app) triggerHotkey(ctx context.Context, id string) error {
+	return a.use(ctx, "ホットキーを実行できませんでした", func(ctx context.Context, c *vts.Client) error {
+		_, err := c.TriggerHotkey(ctx, id)
+		return err
+	})
+}
+
+func (a *app) setExpression(ctx context.Context, file string, on bool) error {
+	return a.use(ctx, "表情を切り替えられませんでした", func(ctx context.Context, c *vts.Client) error {
+		if err := c.SetExpression(ctx, vts.ExpressionChange{File: file, Active: on}); err != nil {
+			return err
+		}
+		return a.refreshExpressions(ctx, c)
+	})
+}
+
+// tint は、モデル全体に #rrggbb の色を付ける。空なら、白を付けて元に戻す。
+func (a *app) tint(ctx context.Context, code string) error {
+	rgb := []byte{255, 255, 255}
+	if code != "" {
+		var err error
+		if rgb, err = hex.DecodeString(code[1:]); err != nil || len(rgb) != 3 || code[0] != '#' {
+			return errors.New("色を変えられませんでした: #rrggbb の形で指定してください")
+		}
+	}
+	return a.use(ctx, "色を変えられませんでした", func(ctx context.Context, c *vts.Client) error {
+		_, err := c.TintArtMeshes(ctx, vts.Tint{Color: color.NRGBA{rgb[0], rgb[1], rgb[2], 255}}, vts.ArtMeshMatch{All: true})
+		if err == nil {
+			a.update(func(s *state) { s.Color = code })
+		}
+		return err
+	})
+}
+
+// setWind は、風を保ち始めるか、強さを変えるか、やめる。
+func (a *app) setWind(ctx context.Context, on bool, strength int) error {
+	if on && (strength < 0 || strength > 100) {
+		return errors.New("風を変えられませんでした: 強さは0〜100です")
+	}
+	a.windMu.Lock()
+	defer a.windMu.Unlock()
+	if !on {
+		if a.hold != nil {
+			a.hold.Stop()
+			a.hold = nil
+		}
+		a.update(func(s *state) { s.Wind.On, s.Wind.Stopped = false, "" })
+		return nil
+	}
+	return a.use(ctx, "風を変えられませんでした", func(ctx context.Context, c *vts.Client) error {
+		o := vts.PhysicsOverride{Wind: &strength}
+		if a.hold != nil {
+			if err := a.hold.Set(o); err != nil {
+				return err
+			}
+		} else {
+			// 利用者が物理演算を無効にしても、通知はなく、上書きも失敗しない。始める前に確かめる。
+			physics, err := c.Physics(ctx)
+			if err != nil {
+				return err
+			}
+			reason := windUnavailable(physics)
+			a.update(func(s *state) { s.Wind.Unavailable = reason })
+			if reason != "" {
+				return errors.New(reason)
+			}
+			if a.hold, err = c.HoldPhysics(ctx, o); err != nil {
+				a.hold = nil
+				return err
+			}
+			hold := a.hold
+			a.watchers.Go(func() { a.watchWind(hold) })
+		}
+		a.update(func(s *state) { s.Wind.On, s.Wind.Strength, s.Wind.Stopped = true, strength, "" })
+		return nil
+	})
+}
+
+// watchWind は、頼まれていないのに風が終わったら、理由を示す(R36.7)。
+func (a *app) watchWind(hold *vts.Hold[vts.PhysicsOverride]) {
+	<-hold.Done()
+	a.windMu.Lock()
+	defer a.windMu.Unlock()
+	if a.hold != hold {
+		return
+	}
+	a.hold = nil
+	a.update(func(s *state) { s.Wind.On, s.Wind.Stopped = false, "風が止まりました: "+describe(hold.Err()) })
+}
+
+// windUnavailable は、風を使えない理由を返す。使えるなら空。
+func windUnavailable(p vts.Physics) string {
+	switch {
+	case !p.ModelLoaded:
+		return "モデルが読み込まれていません"
+	case !p.Available:
+		return "このモデルには、使える物理演算がありません"
+	case !p.Enabled:
+		return "VTube Studioで、このモデルの物理演算が無効になっています"
+	}
+	return ""
+}
