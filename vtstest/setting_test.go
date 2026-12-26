@@ -161,6 +161,15 @@ func TestR7_35_Effects(t *testing.T) {
 	if list[0].Settings[0].Value != "1" {
 		t.Error("要求が、渡した値を変えた")
 	}
+
+	// 種類は大文字と小文字を区別しない。範囲を書かなければ、送った値のままにする。
+	s.SetEffects(Effect{ID: "E", Settings: []EffectSetting{{ID: "C", Type: "color", Value: "11223344"}, {ID: "F", Type: "float"}, {ID: "I", Type: "Int"}}})
+	ask(t, c, setEffectsType, setValues+`[{"configID":"F","configValue":"0.8"},{"configID":"I","configValue":"-7"}]`)
+	entries := ask(t, c, effectsType, fillEffects).Data["postProcessingEffects"].([]any)[0].(object)["configEntries"].([]any)
+	if c, f, i := entries[0].(object), entries[1].(object), entries[2].(object); c["type"] != "color" || c["colorValue"] != "11223344" ||
+		f["floatValue"] != 0.8 || i["intValue"] != -7.0 {
+		t.Errorf("got %v", entries)
+	}
 }
 
 func TestR7_36_R7_38_ChangeEffects(t *testing.T) {

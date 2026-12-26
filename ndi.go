@@ -40,10 +40,11 @@ func (c *Client) SetNDI(ctx context.Context, n NDIConfig) (NDIConfig, error) {
 	if n.Width < 0 || n.Height < 0 || (n.Width == 0) != (n.Height == 0) {
 		return NDIConfig{}, errors.New("vts: NDIConfig: width and height must be both positive or both zero")
 	}
-	if n.Width == 0 {
+	unchanged := n.Width == 0
+	if unchanged {
 		n.Width, n.Height = -1, -1 // 公式の「変えない」
 	}
-	return c.ndi(ctx, struct {
+	after, err := c.ndi(ctx, struct {
 		Set              bool `json:"setNewConfig"`
 		Active           bool `json:"ndiActive"`
 		NDI5             bool `json:"useNDI5"`
@@ -51,6 +52,10 @@ func (c *Client) SetNDI(ctx context.Context, n NDIConfig) (NDIConfig, error) {
 		Width            int  `json:"customWidthNDI"`
 		Height           int  `json:"customHeightNDI"`
 	}{true, n.Active, n.NDI5, n.CustomResolution, n.Width, n.Height})
+	if unchanged { // 実機は -1 を返す。0なら、そのまま次の変更に渡せる(R34.2)
+		after.Width, after.Height = 0, 0
+	}
+	return after, err
 }
 
 func (c *Client) ndi(ctx context.Context, request any) (NDIConfig, error) {
@@ -69,5 +74,5 @@ func (c *Client) ndi(ctx context.Context, request any) (NDIConfig, error) {
 		data.Width == nil || data.Height == nil {
 		return NDIConfig{}, invalidFields("NDIConfig")
 	}
-	return NDIConfig{*data.Active, *data.NDI5, *data.CustomResolution, max(*data.Width, 0), max(*data.Height, 0)}, nil
+	return NDIConfig{*data.Active, *data.NDI5, *data.CustomResolution, *data.Width, *data.Height}, nil
 }

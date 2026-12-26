@@ -35,11 +35,11 @@ type Effect struct {
 // EffectSetting は、画面効果の設定。
 type EffectSetting struct {
 	ID        string
-	Type      string // Float、Int、Bool、String、Color、SceneItem
+	Type      string // Float、Int、Bool、String、Color、SceneItem。大文字と小文字は区別しない
 	Activates bool
 	Value     string // 小数も整数も、文字で書く
 	Default   string
-	Min, Max  float64 // Float と Int の範囲
+	Min, Max  float64 // Float と Int の範囲。どちらも0なら、範囲を決めない
 }
 
 // NDI は、NDIの設定。
@@ -230,18 +230,18 @@ func (e EffectSetting) entry() object {
 		"colorValue": "", "colorDefault": "", "colorHasAlpha": false, "boolValue": false, "boolDefault": false,
 		"stringValue": "", "stringDefault": "", "sceneItemValue": "", "sceneItemDefault": ""}
 	number := func(v string) float64 { f, _ := strconv.ParseFloat(v, 64); return f }
-	switch e.Type {
-	case "Float":
+	switch strings.ToLower(e.Type) {
+	case "float":
 		maps.Copy(o, object{"floatValue": number(e.Value), "floatDefault": number(e.Default), "floatMin": e.Min, "floatMax": e.Max})
-	case "Int":
+	case "int":
 		maps.Copy(o, object{"intValue": number(e.Value), "intDefault": number(e.Default), "intMin": e.Min, "intMax": e.Max})
-	case "Bool":
+	case "bool":
 		maps.Copy(o, object{"boolValue": strings.EqualFold(e.Value, "true"), "boolDefault": strings.EqualFold(e.Default, "true")})
-	case "String":
+	case "string":
 		maps.Copy(o, object{"stringValue": e.Value, "stringDefault": e.Default})
-	case "Color":
+	case "color":
 		maps.Copy(o, object{"colorValue": e.Value, "colorDefault": e.Default, "colorHasAlpha": true})
-	case "SceneItem":
+	case "sceneitem":
 		maps.Copy(o, object{"sceneItemValue": e.Value, "sceneItemDefault": e.Default})
 	}
 	return o
@@ -249,14 +249,17 @@ func (e EffectSetting) entry() object {
 
 // accept は、value を、範囲に収めた値に変える。種類に合わなければ偽を返す。
 func (e EffectSetting) accept(value string) (string, bool) {
-	switch e.Type {
-	case "Float":
+	if e.Min == 0 && e.Max == 0 {
+		e.Min, e.Max = math.MinInt32, math.MaxInt32
+	}
+	switch strings.ToLower(e.Type) {
+	case "float":
 		v, err := strconv.ParseFloat(value, 64)
 		return strconv.FormatFloat(min(max(v, e.Min), e.Max), 'f', -1, 64), err == nil && !math.IsNaN(v)
-	case "Int":
+	case "int":
 		v, err := strconv.Atoi(value)
 		return strconv.Itoa(min(max(v, int(e.Min)), int(e.Max))), err == nil
-	case "Bool":
+	case "bool":
 		value = strings.ToLower(value)
 		return value, value == "true" || value == "false"
 	}
@@ -316,13 +319,13 @@ func (s *Server) updateEffects(data json.RawMessage) (object, int, string) {
 				}
 			}
 		}
-		s.preset = ""
+		s.preset = "" // 本物の動きは未確認
 	}
 	if d.SetPreset {
 		s.preset = d.Preset
 	}
 	if s.effectsOn = d.On; !d.On {
-		s.preset = "" // 公式では、無効の間、プリセットは使っていることにならない
+		s.preset = "" // 公式では、プリセットの指定と無効を同時に送ると、使っていることにならない。ほかの場合は未確認
 	}
 	return s.effectState(), 0, ""
 }

@@ -39,8 +39,8 @@
 // [Client.HoldPhysics] を使う。どちらも、終わると利用者の設定に戻る。
 //
 // [Client.Effects] で画面効果の設定を調べ、[Client.ChangeEffects] で変える。画面効果が無効なら、
-// 有効にする。[Client.SetNDI] は、NDIの設定を変える。変えた画面効果とNDIの設定は、
-// 接続が切れても、閉じても残る。
+// 有効にする。[Client.SetNDI] は、NDIの設定を変える。変えた画面効果は、
+// 接続が切れても、閉じても残る。画面効果もNDIの設定も、ライブラリは元に戻さない。
 //
 // # パラメータ
 //
@@ -80,7 +80,7 @@
 // 黙って消えたときは、切断と分かるより先にこうなるので、つなぎ直しても再開しない。
 // Hold.Done で終わりを知り、Client.HoldParameters か Client.HoldPhysics からやり直す。
 //
-// Client.TintArtMeshes で付けた色は、付け直さない。変えた画面効果とNDIの設定は、切れても残る。
+// Client.TintArtMeshes で付けた色は、付け直さない。変えた画面効果は、切れても残る。
 //
 // # エラー
 //

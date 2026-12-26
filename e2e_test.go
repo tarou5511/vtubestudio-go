@@ -1004,3 +1004,225 @@ func TestR17_17_R17_18_R25_1_R25_2_R26_1_R26_3_R26_4_R26_6_R27_1_R27_3_R28_1_R29
 		t.Errorf("消したもの = %+v", unloaded)
 	}
 }
+
+// 始める前に、物理演算のあるモデルを読み込み、画面効果のプリセットを1つ以上作り、画面効果を無効にして、
+// 設定の画面を閉じておく。プリセットは、何かの効果が働くものにする。画面では、プラグインの許可に答える。
+func TestR17_13_R32_1_R32_4_R32_7_R32_8_R33_1_R33_2_R33_3_R33_5_R33_6_R33_7_R34_1_R34_2_E2E_PopupEffects(t *testing.T) {
+	e2eStart(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	plugin := vts.Plugin{Name: "許可してください", Developer: "vts E2E"}
+	c := e2eDial(t)
+	token, err := c.Login(ctx, plugin, "")
+	ok(err)
+
+	// 何かを変える前に、始める条件をすべて確かめる。
+	physics, err := c.Physics(ctx)
+	ok(err)
+	status, err := c.PostProcessing(ctx)
+	ok(err)
+	presets, err := c.PostProcessingPresets(ctx)
+	ok(err)
+	effects, err := c.Effects(ctx)
+	ok(err)
+	ndi, err := c.NDI(ctx)
+	ok(err)
+	switch {
+	case !physics.ModelLoaded || !physics.Available || !physics.Enabled || physics.OverriddenBy != "" || len(physics.Groups) == 0:
+		t.Fatalf("物理演算を使えない: %+v", physics)
+	case !status.Supported || !status.CanChange || status.Active || status.Preset != "":
+		t.Fatalf("画面効果を無効にし、設定の画面を閉じてから始める: %+v", status)
+	case len(presets) == 0:
+		t.Fatal("画面効果のプリセットがない")
+	case len(effects) == 0:
+		t.Fatal("画面効果がない")
+	}
+
+	t.Cleanup(func() { // 途中で失敗しても、始める前に戻す
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		c, err := vts.Dial(ctx, nil) // e2eDial の ctx は、もう終わっている
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.Close()
+		if err := c.Authenticate(ctx, plugin, token); err != nil {
+			t.Error(err)
+			return
+		}
+		now, err := c.Effects(ctx)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		values, restricted := e2eDiff(effects, now)
+		if len(values) > 0 {
+			if _, err := c.ChangeEffects(ctx, vts.EffectChange{Values: values, KeepOff: true, UseRestricted: restricted}); err != nil {
+				t.Errorf("画面効果の値を戻せない: %v", err)
+			}
+		}
+		if _, err := c.SetPostProcessing(ctx, false); err != nil {
+			t.Errorf("画面効果を無効に戻せない: %v", err)
+		}
+		now, err = c.Effects(ctx)
+		if left, _ := e2eDiff(effects, now); err != nil || len(left) > 0 {
+			t.Errorf("始める前と違う画面効果の設定 = %v, %v", left, err)
+		}
+		if s, err := c.PostProcessing(ctx); err != nil || s != status {
+			t.Errorf("画面効果 = %+v, %v。始める前は %+v", s, err, status)
+		}
+		if n, err := c.NDI(ctx); err != nil || n != ndi {
+			time.Sleep(3500 * time.Millisecond) // 続けて変えるには3秒空ける
+			if _, err := c.SetNDI(ctx, ndi); err != nil {
+				t.Errorf("NDIを戻せない: %v", err)
+			}
+		}
+		if n, err := c.NDI(ctx); err != nil || n != ndi {
+			t.Errorf("NDI = %+v, %v。始める前は %+v", n, err, ndi)
+		}
+	})
+
+	// 物理演算。上書き中も、返る値は利用者の設定のまま。
+	overridden := func(when string, want bool) {
+		t.Helper()
+		p, err := c.Physics(ctx)
+		ok(err)
+		name := ""
+		if want {
+			name = plugin.Name
+		}
+		if p.OverriddenBy != name || p.Strength != physics.Strength || p.Wind != physics.Wind || !slices.Equal(p.Groups, physics.Groups) {
+			t.Errorf("%s: %+v\n始める前: %+v", when, p, physics)
+		}
+	}
+	t.Log("物理演算: 約6秒、風が吹く")
+	ok(c.OverridePhysics(ctx, vts.PhysicsOverride{Strength: new(100), Wind: new(100)}, time.Second))
+	overridden("上書きの直後", true)
+	time.Sleep(1500 * time.Millisecond)
+	overridden("時間が過ぎた後", false)
+	hold, err := c.HoldPhysics(ctx, vts.PhysicsOverride{Wind: new(100), GroupWind: map[string]float64{physics.Groups[0].ID: 2}})
+	ok(err)
+	time.Sleep(3 * time.Second) // 1回の上書き(2秒)より長い
+	overridden("保っている間", true)
+	ok(hold.Set(vts.PhysicsOverride{Strength: new(100), Wind: new(0)}))
+	time.Sleep(500 * time.Millisecond)
+	overridden("内容を変えた後", true)
+	hold.Stop()
+	if err := hold.Err(); err != nil {
+		t.Errorf("保つことをやめた後: %v", err)
+	}
+	time.Sleep(2500 * time.Millisecond)
+	overridden("やめた後", false)
+
+	// 画面効果。
+	events, err := c.SubscribePostProcessing(ctx)
+	ok(err)
+	wait := func(active bool, preset string) {
+		t.Helper()
+		for {
+			e := e2eReceive(ctx, t, events)
+			t.Logf("通知: %+v", e)
+			if e.Active == active && e.Preset == preset {
+				return
+			}
+		}
+	}
+	bloom, err := c.Effects(ctx, "bloom")
+	ok(err)
+	if len(bloom) != 1 || bloom[0].ID != "Bloom" || len(bloom[0].Settings) == 0 {
+		t.Fatalf("絞り込んだ効果 = %+v", bloom)
+	}
+	state, err := c.SetPostProcessing(ctx, true)
+	ok(err)
+	if !state.Active || state.Preset != "" || state.ActiveEffects != status.ActiveEffects {
+		t.Errorf("有効にした後 = %+v", state)
+	}
+	wait(true, "")
+	now, err := c.Effects(ctx)
+	ok(err)
+	if d, _ := e2eDiff(effects, now); len(d) > 0 {
+		t.Errorf("有効にしただけで変わった設定 = %v", d)
+	}
+
+	t.Log("画面効果: 光がにじむ")
+	_, err = c.ChangeEffects(ctx, vts.EffectChange{Values: map[string]string{"Bloom_Strength": "0.8"}, Fade: 500 * time.Millisecond})
+	ok(err)
+	time.Sleep(2 * time.Second) // 目で確かめられるようにする
+	now, err = c.Effects(ctx)
+	ok(err)
+	if d, _ := e2eDiff(now, effects); len(d) != 1 || d["Bloom_Strength"] != "0.8" {
+		t.Errorf("変わった設定 = %v", d)
+	}
+	if s, err := c.PostProcessing(ctx); err != nil || !s.Active || s.ActiveEffects == 0 {
+		t.Errorf("値を変えた後 = %+v, %v", s, err)
+	}
+
+	t.Logf("画面効果: プリセット %q", presets[0])
+	_, err = c.LoadPostProcessingPreset(ctx, presets[0], vts.PresetOptions{Fade: 500 * time.Millisecond})
+	ok(err)
+	wait(true, presets[0])
+	time.Sleep(2 * time.Second)
+	if s, err := c.PostProcessing(ctx); err != nil || !s.Active || s.Preset != presets[0] || s.ActiveEffects == 0 {
+		t.Errorf("プリセットの後 = %+v, %v", s, err)
+	}
+	if _, err := c.LoadPostProcessingPreset(ctx, "no such preset", vts.PresetOptions{}); !errors.Is(err, vts.ErrPresetNotFound) {
+		t.Errorf("ないプリセット: %v", err)
+	}
+	// 公式文書にない動きなので、記録だけする。
+	state, err = c.ChangeEffects(ctx, vts.EffectChange{Values: map[string]string{"Bloom_Strength": "0.5"}})
+	t.Logf("プリセットの後に値を変えた結果: %+v, %v", state, err)
+	_, err = c.SetPostProcessing(ctx, false)
+	ok(err)
+	wait(false, "")
+
+	// NDI。有効か無効かは変えず、映像を送り始めない。
+	change := ndi
+	change.NDI5, change.Width, change.Height = !ndi.NDI5, 0, 0
+	got, err := c.SetNDI(ctx, change)
+	ok(err)
+	if got != change {
+		t.Errorf("SetNDI = %+v, want %+v", got, change)
+	}
+	want := ndi
+	want.NDI5 = change.NDI5
+	if got, err := c.NDI(ctx); err != nil || got != want {
+		t.Errorf("NDI = %+v, %v, want %+v", got, err, want)
+	}
+	ok(c.Close())
+	c = e2eDial(t)
+	ok(c.Authenticate(ctx, plugin, token))
+	got, err = c.NDI(ctx)
+	ok(err)
+	t.Logf("閉じた後のNDI: %+v。変えたまま残ったか: %v", got, got == want) // 公式文書にない動き
+	time.Sleep(3500 * time.Millisecond)                     // 続けて変えるには3秒空ける
+	if got, err := c.SetNDI(ctx, ndi); err != nil || got != ndi {
+		t.Errorf("元に戻した NDI = %+v, %v, want %+v", got, err, ndi)
+	}
+}
+
+// e2eDiff は、now と違う old の設定の値と、その中に制限付きの効果のものがあるかを返す。
+func e2eDiff(old, now []vts.Effect) (values map[string]string, restricted bool) {
+	current := map[string]string{}
+	for _, e := range now {
+		for _, s := range e.Settings {
+			current[s.ID] = s.Value
+		}
+	}
+	values = map[string]string{}
+	for _, e := range old {
+		for _, s := range e.Settings {
+			if current[s.ID] != s.Value {
+				values[s.ID] = s.Value
+				restricted = restricted || e.Restricted
+			}
+		}
+	}
+	return values, restricted
+}

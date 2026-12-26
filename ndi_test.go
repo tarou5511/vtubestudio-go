@@ -30,7 +30,17 @@ func TestR34_1_R34_2_R34_3_NDI(t *testing.T) {
 		{NDIConfig{Active: true}, object{"setNewConfig": true, "ndiActive": true, "useNDI5": false, "useCustomResolution": false, "customWidthNDI": -1.0, "customHeightNDI": -1.0}},
 		{NDIConfig{NDI5: true}, object{"setNewConfig": true, "ndiActive": false, "useNDI5": true, "useCustomResolution": false, "customWidthNDI": -1.0, "customHeightNDI": -1.0}},
 	} {
-		wantRequest(t, "NDIConfigRequest", ndiConfig, tt.want, func(c *Client) error { return check(c.SetNDI(t.Context(), tt.config)) })
+		wantRequest(t, "NDIConfigRequest", ndiConfig, tt.want, func(c *Client) error {
+			want := want
+			if tt.config.Width == 0 { // 指定しなければ、応答に値があっても0にする
+				want.Width, want.Height = 0, 0
+			}
+			got, err := c.SetNDI(t.Context(), tt.config)
+			if got != want {
+				t.Errorf("%+v: got %+v", tt.config, got)
+			}
+			return err
+		})
 	}
 	for _, size := range [][2]int{{1024, 0}, {0, 512}, {-1, -1}, {-1, 512}, {1024, -1}} {
 		notSent(t, func(c *Client) error {
