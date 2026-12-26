@@ -62,11 +62,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	defer listener.Close()
 
 	var store tokenStore
-	notice := ""
 	if !*demo {
-		if store, err = userTokenStore(); err != nil {
-			notice = "許可を保存できません。次に起動したとき、もう一度許可が必要です: " + err.Error()
-		}
+		store = userTokenStore()
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -75,7 +72,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		*url, stopDemo = startDemo(ctx)
 	}
 	a := newApp(*url, store)
-	a.state.Demo, a.state.Notice = *demo, notice
+	a.state.Demo = *demo
 
 	actual := listener.Addr().(*net.TCPAddr).Port
 	server := &http.Server{

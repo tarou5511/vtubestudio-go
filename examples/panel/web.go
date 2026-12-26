@@ -79,6 +79,9 @@ func guard(port int, next http.Handler) http.Handler {
 }
 
 // action は、JSONを読んで f を呼ぶ。失敗は {"error": "..."} で返す。
+//
+// 頼んだ画面が閉じても、途中でやめない。VTube Studio には届いていて、ほかの画面に
+// 結果を示すため。期限は app が付け、アプリが終わるときは、接続が閉じて終わる。
 func action[T any](f func(context.Context, T) error) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var data T
@@ -86,7 +89,7 @@ func action[T any](f func(context.Context, T) error) http.Handler {
 		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&data)
 		if err != nil {
 			status = http.StatusBadRequest
-		} else if err = f(r.Context(), data); err == nil {
+		} else if err = f(context.WithoutCancel(r.Context()), data); err == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

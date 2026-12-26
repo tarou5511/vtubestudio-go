@@ -35,10 +35,7 @@ func (a *app) askPermission() error {
 	if a.state.Phase != phaseRefused {
 		return errors.New("今は、許可を求められません")
 	}
-	select {
-	case a.ask <- struct{}{}:
-	default: // 続けて押された
-	}
+	notify(a.ask)
 	return nil
 }
 
@@ -51,10 +48,11 @@ func (a *app) triggerHotkey(ctx context.Context, id string) error {
 
 func (a *app) setExpression(ctx context.Context, file string, on bool) error {
 	return a.use(ctx, "表情を切り替えられませんでした", func(ctx context.Context, c *vts.Client) error {
-		if err := c.SetExpression(ctx, vts.ExpressionChange{File: file, Active: on}); err != nil {
-			return err
+		err := c.SetExpression(ctx, vts.ExpressionChange{File: file, Active: on})
+		if err == nil {
+			notify(a.changed)
 		}
-		return a.refreshExpressions(ctx, c)
+		return err
 	})
 }
 
@@ -81,8 +79,14 @@ func (a *app) setWind(ctx context.Context, on bool, strength int) error {
 	if on && (strength < 0 || strength > 100) {
 		return errors.New("風を変えられませんでした: 強さは0〜100です")
 	}
-	a.windMu.Lock()
-	defer a.windMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, a.limit)
+	defer cancel()
+	select {
+	case a.windLock <- struct{}{}:
+		defer func() { <-a.windLock }()
+	case <-ctx.Done():
+		return errors.New("風を変えられませんでした: " + describe(ctx.Err()))
+	}
 	if !on {
 		if a.hold != nil {
 			a.hold.Stop()
@@ -123,12 +127,15 @@ func (a *app) setWind(ctx context.Context, on bool, strength int) error {
 // watchWind は、頼まれていないのに風が終わったら、理由を示す(R36.7)。
 func (a *app) watchWind(hold *vts.Hold[vts.PhysicsOverride]) {
 	<-hold.Done()
-	a.windMu.Lock()
-	defer a.windMu.Unlock()
+	a.windLock <- struct{}{}
+	defer func() { <-a.windLock }()
 	if a.hold != hold {
 		return
 	}
 	a.hold = nil
+	if errors.Is(hold.Err(), vts.ErrTokenDenied) {
+		notify(a.revoked)
+	}
 	a.update(func(s *state) { s.Wind.On, s.Wind.Stopped = false, "風が止まりました: "+describe(hold.Err()) })
 }
 

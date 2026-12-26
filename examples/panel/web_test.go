@@ -128,8 +128,8 @@ func TestR36_2_R36_3_R36_5_R36_8_API(t *testing.T) {
 			t.Errorf("%s: %d %s", path, code, b)
 		}
 	}
-	got := current(t, a)
-	if len(s.Triggered()) != 1 || !got.Expressions[0].Active || !got.Wind.On || got.Wind.Strength != 70 {
+	got := wait(t, a, "表情", func(s state) bool { return s.Expressions[0].Active })
+	if len(s.Triggered()) != 1 || !got.Wind.On || got.Wind.Strength != 70 {
 		t.Errorf("操作の後 = %+v", got)
 	}
 	failed := func(path, body, want string) {
@@ -144,6 +144,33 @@ func TestR36_2_R36_3_R36_5_R36_8_API(t *testing.T) {
 	failed("permission", `{}`, "")
 	failed("wind", `{`, "")
 	failed("wind", `{"on":false,"later":"`+strings.Repeat("a", 5000)+`"}`, "") // 4KBまで
+}
+
+// 頼んだ画面が閉じても、操作を途中でやめず、結果をほかの画面に示す。
+func TestR37_3_ViewerLeaves(t *testing.T) {
+	t.Parallel()
+	ctx, leave := context.WithCancel(t.Context())
+	r := httptest.NewRequestWithContext(ctx, "POST", "/", strings.NewReader("{}"))
+	w := httptest.NewRecorder()
+	action(func(ctx context.Context, _ struct{}) error { leave(); return ctx.Err() }).ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Errorf("途中でやめた: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestR35_7_NoConfigDir(t *testing.T) {
+	for _, k := range []string{"XDG_CONFIG_HOME", "HOME", "AppData"} {
+		t.Setenv(k, "")
+	}
+	s := newServer(t)
+	url, _, quit := launch(t, "-port", "0", "-vts", s.URL)
+	got := next(t, events(t, url), func(s state) bool { return s.Phase == phaseReady })
+	if !strings.Contains(got.Notice, "保存") {
+		t.Errorf("保存できないことを示さない: %+v", got)
+	}
+	if _, err := quit(); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestR38_1_R38_2_Refuse(t *testing.T) {
@@ -186,7 +213,7 @@ func TestR38_1_R38_2_Refuse(t *testing.T) {
 func TestR38_3_NoToken(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
-	store := tokenStore{filepath.Join(t.TempDir(), "token")}
+	store := tokenStore{path: filepath.Join(t.TempDir(), "token")}
 	a := start(t, s, store)
 	waitPhase(t, a, phaseReady)
 	token, err := store.load()
@@ -196,7 +223,7 @@ func TestR38_3_NoToken(t *testing.T) {
 	if bytes.Contains(a.snapshot(), []byte(token)) {
 		t.Error("状態にトークンがある")
 	}
-	broken := tokenStore{filepath.Join(store.path, "token")}
+	broken := tokenStore{path: filepath.Join(store.path, "token")}
 	if err := broken.save(token); err == nil || strings.Contains(err.Error(), token) {
 		t.Error("保存の失敗の文が違う")
 	}

@@ -18,6 +18,8 @@ function show(element, text) {
   element.hidden = !text;
 }
 
+let last = null; // 最後に届いた状態。切れている間は null
+
 let errorTimer;
 function fail(text) {
   show($('error'), text);
@@ -32,27 +34,34 @@ async function post(path, data = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
-    if (!res.ok) fail((await res.json()).error);
+    if (res.ok) return true;
+    fail((await res.json()).error);
   } catch {
     fail('操作盤のプログラムから、返事がありません');
   }
+  return false;
 }
 
 // latest は、前の返事を待ち、その間に変わった分は、最新の値だけを送る。
+// 送っている間(busy)は、動かしている途中のつまみを、届いた状態で上書きしない。
 function latest(path) {
-  let busy = false;
   let waiting = null;
-  return async (data) => {
+  const send = async (data) => {
     waiting = data;
-    if (busy) return;
-    busy = true;
+    if (send.busy) return;
+    send.busy = true;
+    const before = last;
+    let ok = true;
     while (waiting) {
       const next = waiting;
       waiting = null;
-      await post(path, next);
+      ok = await post(path, next);
     }
-    busy = false;
+    send.busy = false;
+    if (last && (last !== before || !ok)) render(last); // 失敗したら、実際の状態に戻す
   };
+  send.busy = false;
+  return send;
 }
 const sendColor = latest('tint');
 const sendWind = latest('wind');
@@ -73,8 +82,6 @@ function buttons(id, list, make) {
   if (focused >= 0) box.children[focused]?.focus();
   $('no-' + id).hidden = list.length > 0;
 }
-
-let dragging = false; // つまみを動かしている間は、届いた値で上書きしない
 
 function render(s) {
   document.body.className = s.phase;
@@ -98,14 +105,13 @@ function render(s) {
     button.onclick = () => post('expression', { file: e.file, active: !e.active });
   });
 
-  if (document.activeElement !== $('color') || !s.color) $('color').value = s.color || '#ffffff';
-  $('color-reset').disabled = !s.color;
-
-  const usable = !s.wind.unavailable;
-  $('wind-on').checked = s.wind.on;
-  $('wind-on').disabled = !usable && !s.wind.on;
-  $('wind-strength').disabled = !usable;
-  if (!dragging && s.wind.on) $('wind-strength').value = s.wind.strength;
+  // 「元に戻す」と風のスイッチは、いつでも押せる。応答が遅れて色が付いたことや、
+  // 物理演算が有効に戻ったことに、気づけない場合があるため。押せば、アプリが確かめる。
+  if (!sendColor.busy) $('color').value = s.color || '#ffffff';
+  if (!sendWind.busy) {
+    $('wind-on').checked = s.wind.on;
+    if (s.wind.on) $('wind-strength').value = s.wind.strength;
+  }
   $('wind-value').textContent = $('wind-strength').value;
   show($('wind-note'), s.wind.unavailable || s.wind.stopped);
 
@@ -129,19 +135,23 @@ $('color-reset').onclick = () => sendColor({ color: '' });
 const wind = () => sendWind({ on: $('wind-on').checked, strength: Number($('wind-strength').value) });
 $('wind-on').onchange = wind;
 $('wind-strength').oninput = () => {
-  dragging = true;
   $('wind-value').textContent = $('wind-strength').value;
   if ($('wind-on').checked) wind();
 };
-$('wind-strength').onchange = () => { dragging = false; };
 
-const events = new EventSource('/events');
-events.onmessage = (e) => render(JSON.parse(e.data));
-events.onerror = () => { // つなぎ直しは、ブラウザが行う
-  document.body.className = 'offline';
-  $('phase-text').textContent = '操作盤のプログラムが止まっています';
-  $('controls').disabled = true;
-  $('ask').hidden = true;
-  // 止まっている間にブラウザがあきらめたら、開き直す。
-  if (events.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 2000);
-};
+function connect() {
+  const events = new EventSource('/events');
+  events.onmessage = (e) => {
+    last = JSON.parse(e.data);
+    render(last);
+  };
+  events.onerror = () => { // つなぎ直しは、ブラウザが行う
+    last = null;
+    document.body.className = 'offline';
+    $('phase-text').textContent = '操作盤のプログラムが止まっています';
+    $('controls').disabled = true;
+    $('ask').hidden = true;
+    if (events.readyState === EventSource.CLOSED) setTimeout(connect, 2000); // ブラウザがあきらめた
+  };
+}
+connect();

@@ -78,16 +78,28 @@ type app struct {
 	client  *vts.Client // 使える間だけ
 	viewers map[chan struct{}]bool
 
-	ask chan struct{} // 画面から、許可を求めるよう頼まれた
+	// どれも大きさは1。notify で知らせる。
+	ask     chan struct{} // 画面から、許可を求めるよう頼まれた
+	changed chan struct{} // 画面からの操作で、モデルの状態が変わった
+	revoked chan struct{} // 許可を取り消されたと分かった
 
-	windMu   sync.Mutex // 風の操作を1つずつ行う
+	windLock chan struct{} // 風の操作を1つずつ行う。待つ時間も期限に入れるので、Mutex は使わない
 	hold     *vts.Hold[vts.PhysicsOverride]
 	watchers sync.WaitGroup
 }
 
 func newApp(url string, tokens tokenStore) *app {
 	return &app{url: url, tokens: tokens, limit: 5 * time.Second, retry: 5 * time.Second, settle: 100 * time.Millisecond,
-		state: state{Phase: phaseOffline, Wind: wind{Strength: 50}}, viewers: map[chan struct{}]bool{}, ask: make(chan struct{}, 1)}
+		state: state{Phase: phaseOffline, Wind: wind{Strength: 50}}, viewers: map[chan struct{}]bool{},
+		ask: make(chan struct{}, 1), changed: make(chan struct{}, 1), revoked: make(chan struct{}, 1), windLock: make(chan struct{}, 1)}
+}
+
+// notify は、待たずに知らせる。もう知らせてあれば、何もしない。
+func notify(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
 }
 
 // update は、状態を変えて、開いている画面に知らせる。
@@ -96,10 +108,7 @@ func (a *app) update(change func(*state)) {
 	defer a.mu.Unlock()
 	change(&a.state)
 	for v := range a.viewers {
-		select {
-		case v <- struct{}{}:
-		default: // もう知らせてある。画面は、そのときの最新の状態を読む
-		}
+		notify(v) // 画面は、読むときの最新の状態を受け取る
 	}
 }
 
@@ -148,6 +157,11 @@ func (a *app) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, errRevoked) { // 接続を作り直し、画面で求められるのを待つ
+			acc.token, acc.refused = "", invalidToken
+			a.update(func(s *state) { s.Phase, s.Color, s.Message = phaseReconnecting, "", invalidToken })
+			continue
+		}
 		a.update(func(s *state) {
 			s.Phase, s.Color = phaseOffline, ""
 			s.Message = "VTube Studioにつながりません。起動しているか、ポート番号、「Allow Plugin API access」の設定を確かめてください。(" + describe(err) + ")"
@@ -170,6 +184,10 @@ func (a *app) session(ctx context.Context, c *vts.Client, acc *account) error {
 	if err := a.authorize(ctx, c, acc); err != nil {
 		return err
 	}
+	select {
+	case <-a.revoked: // 前の許可のこと
+	default:
+	}
 	models, hotkeys, err := a.subscribe(ctx, c)
 	if err != nil {
 		return err
@@ -185,11 +203,14 @@ func (a *app) session(ctx context.Context, c *vts.Client, acc *account) error {
 		case <-c.Done():
 			err := c.Err()
 			if _, ok := errors.AsType[*vts.AuthError](err); ok {
-				acc.token, acc.refused = "", invalidToken
+				return errRevoked
 			}
 			return err
+		case <-a.revoked:
+			return errRevoked
 		case change := <-c.StateChanges():
 			if !change.Connected {
+				settled = nil
 				a.update(func(s *state) { // 付けた色は、VTube Studio が元に戻す
 					s.Phase, s.Color, s.Message = phaseReconnecting, "", "接続が切れました。つなぎ直しています。"
 				})
@@ -215,7 +236,9 @@ func (a *app) session(ctx context.Context, c *vts.Client, acc *account) error {
 			settled = time.After(a.settle) // 続けて届いたら、最後の1回で取り直す
 		case <-settled:
 			settled = nil
-			a.refreshExpressions(ctx, c)
+			a.refresh(ctx, c)
+		case <-a.changed:
+			a.refresh(ctx, c)
 		}
 	}
 }
@@ -224,6 +247,8 @@ const (
 	maxLog       = 50
 	invalidToken = "前にもらった許可が、使えなくなっています。"
 )
+
+var errRevoked = errors.New("許可を取り消されました")
 
 var plugin = vts.Plugin{Name: "vtubestudio-go panel", Developer: "vtubestudio-go"}
 
@@ -308,7 +333,7 @@ func ended(c *vts.Client, err error) error {
 }
 
 // refresh は、今のモデルの一覧と状態を取り直す。前のモデルのものと混ざらないように、
-// そろってから1度に変える。
+// そろってから1度に変える。同時に2つ動かないように、session だけが呼ぶ。
 func (a *app) refresh(ctx context.Context, c *vts.Client) {
 	err := a.within(ctx, func(ctx context.Context) error {
 		list, err := c.Hotkeys(ctx)
@@ -319,13 +344,20 @@ func (a *app) refresh(ctx context.Context, c *vts.Client) {
 		if err != nil {
 			return err
 		}
-		expressions, err := readExpressions(ctx, c)
+		active, err := c.Expressions(ctx)
 		if err != nil {
 			return err
+		}
+		if !list.ModelLoaded {
+			active.Expressions = nil // 取り外した直後は、前のモデルのものが返ることがある
 		}
 		hotkeys := []hotkey{}
 		for _, h := range list.Hotkeys {
 			hotkeys = append(hotkeys, hotkey{h.ID, h.Name, h.Type})
+		}
+		expressions := []expression{}
+		for _, e := range active.Expressions {
+			expressions = append(expressions, expression{e.File, e.Name, e.Active})
 		}
 		a.update(func(s *state) {
 			s.ModelLoaded, s.Model, s.Hotkeys, s.Expressions = list.ModelLoaded, list.ModelName, hotkeys, expressions
@@ -333,32 +365,6 @@ func (a *app) refresh(ctx context.Context, c *vts.Client) {
 		})
 		return nil
 	})
-	a.setStale(err)
-}
-
-func (a *app) refreshExpressions(ctx context.Context, c *vts.Client) error {
-	err := a.within(ctx, func(ctx context.Context) error {
-		expressions, err := readExpressions(ctx, c)
-		if err == nil {
-			a.update(func(s *state) { s.Expressions = expressions })
-		}
-		return err
-	})
-	a.setStale(err)
-	return err
-}
-
-func readExpressions(ctx context.Context, c *vts.Client) ([]expression, error) {
-	list, err := c.Expressions(ctx)
-	expressions := []expression{}
-	for _, e := range list.Expressions {
-		expressions = append(expressions, expression{e.File, e.Name, e.Active})
-	}
-	return expressions, err
-}
-
-// setStale は、取り直せなかったことを示す。取り直せたら消す。
-func (a *app) setStale(err error) {
 	a.update(func(s *state) {
 		s.Stale = ""
 		if err != nil {
@@ -367,11 +373,15 @@ func (a *app) setStale(err error) {
 	})
 }
 
-// within は、期限を付けて f を呼ぶ。
+// within は、期限を付けて f を呼ぶ。許可を取り消されていたら、session に知らせる。
 func (a *app) within(ctx context.Context, f func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, a.limit)
 	defer cancel()
-	return f(ctx)
+	err := f(ctx)
+	if errors.Is(err, vts.ErrTokenDenied) {
+		notify(a.revoked)
+	}
+	return err
 }
 
 // describe は、よくある失敗を日本語にする。

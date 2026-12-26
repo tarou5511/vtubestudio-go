@@ -111,7 +111,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 
 func TestR35_7_TokenStore(t *testing.T) {
 	t.Parallel()
-	s := tokenStore{filepath.Join(t.TempDir(), "new", "token")}
+	s := tokenStore{path: filepath.Join(t.TempDir(), "new", "token")}
 	if token, err := s.load(); token != "" || err != nil {
 		t.Errorf("保存する前: %q, %v", token, err)
 	}
@@ -136,7 +136,7 @@ func TestR35_7_TokenStore(t *testing.T) {
 			}
 		}
 	}
-	folder := tokenStore{filepath.Dir(s.path)} // 置き換えられない
+	folder := tokenStore{path: filepath.Dir(s.path)} // 置き換えられない
 	if err := folder.save("x"); err == nil {
 		t.Error("フォルダを置き換えた")
 	}
@@ -154,7 +154,7 @@ func TestR35_7_TokenStore(t *testing.T) {
 func TestR35_7_Reuse(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
-	store := tokenStore{filepath.Join(t.TempDir(), "token")}
+	store := tokenStore{path: filepath.Join(t.TempDir(), "token")}
 	waitPhase(t, start(t, s, store), phaseReady)
 	if token, err := store.load(); token == "" || err != nil {
 		t.Fatalf("保存していない: %v", err)
@@ -169,7 +169,7 @@ func TestR35_7_CannotSave(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := start(t, newServer(t), tokenStore{filepath.Join(file, "token")}) // フォルダを作れない
+	a := start(t, newServer(t), tokenStore{path: filepath.Join(file, "token")}) // フォルダを作れない
 	if s := waitPhase(t, a, phaseReady); !strings.Contains(s.Notice, "保存") {
 		t.Errorf("保存できないことを示さない: %+v", s)
 	}
@@ -246,7 +246,7 @@ func TestR35_6_Denied(t *testing.T) {
 func TestR35_6_InvalidToken(t *testing.T) {
 	t.Parallel()
 	s := newServer(t)
-	store := tokenStore{filepath.Join(t.TempDir(), "token")}
+	store := tokenStore{path: filepath.Join(t.TempDir(), "token")}
 	if err := store.save("old"); err != nil {
 		t.Fatal(err)
 	}
@@ -275,6 +275,36 @@ func TestR35_6_InvalidToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitPhase(t, a, phaseReady)
+}
+
+// 使っている間に許可を取り消された。接続は切れず、どの要求も50番になる。
+func TestR35_6_Revoked(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	a := start(t, s, tokenStore{}, func(a *app) { a.retry = time.Hour }) // 「つながらない」として待たない
+	waitPhase(t, a, phaseReady)
+	s.RevokeTokens()
+	s.Fail("HotkeyTriggerRequest", 50)
+	if err := a.triggerHotkey(t.Context(), "h1"); err == nil {
+		t.Error("許可がないのに成功した")
+	}
+	waitPhase(t, a, phaseRefused)
+	time.Sleep(100 * ms)
+	waitPhase(t, a, phaseRefused)
+	s.Reset("HotkeyTriggerRequest")
+	if err := a.askPermission(); err != nil {
+		t.Fatal(err)
+	}
+	waitPhase(t, a, phaseReady)
+	// 何も押さなくても、保っている風で気づく。
+	if err := a.setWind(t.Context(), true, 50); err != nil {
+		t.Fatal(err)
+	}
+	s.RevokeTokens()
+	s.Fail("SetCurrentModelPhysicsRequest", 50)
+	if got := waitPhase(t, a, phaseRefused).Wind; got.On || got.Stopped == "" {
+		t.Errorf("風が終わったことを示さない: %+v", got)
+	}
 }
 
 func TestR35_8_Reconnect(t *testing.T) {
@@ -334,9 +364,7 @@ func TestR36_3_Expression(t *testing.T) {
 		if err := a.setExpression(t.Context(), "Smile.exp3.json", on); err != nil {
 			t.Fatal(err)
 		}
-		if got := current(t, a).Expressions; got[0].Active != on || !got[1].Active {
-			t.Errorf("%v の後 = %+v", on, got)
-		}
+		wait(t, a, "切り替えた後の状態", func(s state) bool { return s.Expressions[0].Active == on && s.Expressions[1].Active })
 	}
 }
 
@@ -430,6 +458,44 @@ func TestR36_8_Stale(t *testing.T) {
 	s.Reset("ExpressionStateRequest")
 	trigger(s, "h1", "Smile")
 	wait(t, a, "取り直し", func(s state) bool { return s.Stale == "" && len(s.Expressions) == 2 })
+}
+
+// 新しいモデルを取り直せなかった後、次の機会に、表情だけでなく全部を取り直す。
+func TestR37_1_StaleModel(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	a := ready(t, s)
+	s.SetModels(hijiki())
+	s.Fail("GetCurrentModelPhysicsRequest", 9999)
+	s.Emit("ModelLoadedEvent", map[string]any{"modelLoaded": true, "modelName": "Hijiki", "modelID": "m2"})
+	wait(t, a, "古いという知らせ", func(s state) bool { return s.Stale != "" })
+	s.Reset("GetCurrentModelPhysicsRequest")
+	trigger(s, "h9", "Wave")
+	if got := wait(t, a, "取り直し", func(s state) bool { return s.Stale == "" }); got.Model != "Hijiki" || len(got.Expressions) != 0 {
+		t.Errorf("前のモデルと混ざった: %+v", got)
+	}
+}
+
+// 風の操作が重なっても、待つ時間は1回分。
+func TestR36_8_WindQueue(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	a := start(t, s, tokenStore{}, func(a *app) { a.limit = 300 * ms })
+	waitPhase(t, a, phaseReady)
+	s.Silence("GetCurrentModelPhysicsRequest")
+	took := make(chan time.Duration)
+	for range 4 {
+		go func() {
+			begin := time.Now()
+			a.setWind(t.Context(), true, 50)
+			took <- time.Since(begin)
+		}()
+	}
+	for range 4 {
+		if d := <-took; d > 550*ms {
+			t.Errorf("%v かかった", d)
+		}
+	}
 }
 
 // 2つの画面から同時に操作しても、保つのは1つ。
@@ -566,6 +632,17 @@ func TestR37_1_ModelChanged(t *testing.T) {
 	s.SetModels()
 	s.Emit("ModelLoadedEvent", map[string]any{"modelLoaded": false, "modelName": "hijiki", "modelID": "m2"})
 	wait(t, a, "モデルなし", func(s state) bool { return !s.ModelLoaded && len(s.Hotkeys) == 0 })
+	// 取り外した直後は、前のモデルの表情が返ることがある(docs/protocol.md)。
+	s.SetModels(akari())
+	s.Emit("ModelLoadedEvent", map[string]any{"modelLoaded": true, "modelName": "Akari", "modelID": "m1"})
+	wait(t, a, "モデル", func(s state) bool { return len(s.Expressions) == 2 })
+	s.SetModels()
+	s.Respond("ExpressionStateRequest", map[string]any{"modelLoaded": true, "modelName": "Akari", "modelID": "m1",
+		"expressions": []any{map[string]any{"name": "Smile", "file": "Smile.exp3.json", "active": true}}})
+	s.Emit("ModelLoadedEvent", map[string]any{"modelLoaded": false, "modelName": "Akari", "modelID": "m1"})
+	if got := wait(t, a, "モデルなし", func(s state) bool { return !s.ModelLoaded }); len(got.Expressions) != 0 {
+		t.Errorf("取り外したモデルの表情が残った: %+v", got.Expressions)
+	}
 }
 
 func trigger(s *vtstest.Server, id, name string) {
