@@ -1,5 +1,7 @@
 # vtubestudio-go
 
+Unofficial Go client library for the [VTube Studio](https://denchisoft.com/) API. [English summary](#english)
+
 [VTube Studio](https://denchisoft.com/) の公開APIをGoから使うためのライブラリ(非公式)。
 
 できるのは、接続と認証、ホットキーの一覧と実行、モデルと置いたアイテムの一覧、モデルの切り替えと移動、表情、ArtMeshの色と選択、アイテムを置く・動かす・モデルに固定する操作、物理演算の上書き、画面効果、NDIの設定、パラメータの操作、通知の受け取り、切れたときの自動の再接続です。VTube Studio 1.35.10で動くことを確かめました。ただし、動くアイテムの再生と停止、アイテムをすべて消す操作は、まだ偽のサーバーでしか試していません。追跡、背景、モデルの設定の通知は、登録できることだけを確かめ、届く所までは試していません。目的と設計の判断は [docs/decisions.md](docs/decisions.md) にあります。
@@ -156,6 +158,55 @@ go run github.com/tarou5511/vtubestudio-go/examples/panel@latest -demo
 ## テスト
 
 VTube Studioがなくても、`vtstest` パッケージの偽のサーバーでテストできます。動く例は [example_test.go](example_test.go) にあります。
+
+## English
+
+`vtubestudio-go` is an unofficial Go library for the VTube Studio public API. It covers hotkeys, models, expressions, ArtMesh tinting, items, physics, post-processing effects, NDI, tracking parameters and events. It can reconnect automatically and resume your event subscriptions and held values.
+
+Requires Go 1.26 or later. Turn on "Allow Plugin API access" in the VTube Studio settings first.
+
+```
+go get github.com/tarou5511/vtubestudio-go
+```
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+
+	vts "github.com/tarou5511/vtubestudio-go"
+)
+
+func main() {
+	ctx := context.Background()
+	c, err := vts.Dial(ctx, nil) // ws://localhost:8001
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer c.Close()
+
+	// The first login asks the user for permission in VTube Studio.
+	// Save the returned token and pass it instead of "" next time.
+	plugin := vts.Plugin{Name: "My Plugin", Developer: "My Name"}
+	if _, err := c.Login(ctx, plugin, ""); err != nil {
+		log.Print(err)
+		return
+	}
+	if _, err := c.TriggerHotkey(ctx, "Smile"); err != nil { // name or ID
+		log.Print(err)
+	}
+}
+```
+
+To try the sample control panel without VTube Studio, run this and open `http://127.0.0.1:8787`:
+
+```
+go run github.com/tarou5511/vtubestudio-go/examples/panel@latest -demo
+```
+
+The `vtstest` package provides a fake server for testing your plugin without VTube Studio. The library was tested with VTube Studio 1.35.10; a few features (playing and stopping animated items, unloading all items, and the tracking, background and model config events) have not been fully verified against the real app. The API may change while the version is 0.x. The rest of the documentation and the sample panel are in Japanese.
 
 ## ライセンス
 
